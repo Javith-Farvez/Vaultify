@@ -3,20 +3,53 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { HomePage } from '../pages/HomePage';
 import { LoginPage } from '../pages/LoginPage';
 import { RegisterPage } from '../pages/RegisterPage';
-import { VaultPage } from '../pages/VaultPage';
 import { LockScreenPage } from '../pages/LockScreenPage';
+import { DashboardPage } from '../pages/DashboardPage';
+import { PasswordsPage } from '../pages/PasswordsPage';
+import { GeneratorPage } from '../pages/GeneratorPage';
+import { NotesPage } from '../pages/NotesPage';
+import { IdentitiesPage } from '../pages/IdentitiesPage';
+import { CardsPage } from '../pages/CardsPage';
+import { SecurityCenterPage } from '../pages/SecurityCenterPage';
 import { SettingsPage } from '../pages/SettingsPage';
-import { SecurityAuditorPage } from '../pages/SecurityAuditorPage';
 import { CryptoDemoPage } from '../pages/CryptoDemoPage';
+import { PublicLayout } from '../layouts/PublicLayout';
+import { DashboardLayout } from '../layouts/DashboardLayout';
 import { useAuthStore } from '../store/useAuthStore';
 import { Loading } from '../components/ui/Loading';
 
+interface ProtectedRouteProps {
+  children: React.ReactNode;
+  requireUnlocked?: boolean;
+}
+
+const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
+  children,
+  requireUnlocked = true,
+}) => {
+  const { isAuthenticated, isVaultUnlocked } = useAuthStore();
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (requireUnlocked && !isVaultUnlocked) {
+    return (
+      <PublicLayout>
+        <LockScreenPage />
+      </PublicLayout>
+    );
+  }
+
+  return <DashboardLayout>{children}</DashboardLayout>;
+};
+
 export const AppRoutes: React.FC = () => {
-  const { isAuthenticated, isVaultUnlocked, isInitializing } = useAuthStore();
+  const { isAuthenticated, isInitializing } = useAuthStore();
 
   if (isInitializing) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center">
+      <div className="min-h-screen flex items-center justify-center bg-brand-bg">
         <Loading size="lg" label="Initializing Vaultify security session..." />
       </div>
     );
@@ -24,52 +57,119 @@ export const AppRoutes: React.FC = () => {
 
   return (
     <Routes>
-      <Route path="/" element={<HomePage />} />
-      <Route path="/crypto-demo" element={<CryptoDemoPage />} />
+      {/* Public routes */}
+      <Route
+        path="/"
+        element={
+          <PublicLayout>
+            <HomePage />
+          </PublicLayout>
+        }
+      />
+      <Route
+        path="/crypto-demo"
+        element={
+          <PublicLayout>
+            <CryptoDemoPage />
+          </PublicLayout>
+        }
+      />
 
-      {/* Guest-only routes */}
+      {/* Guest-only auth routes */}
       <Route
         path="/login"
-        element={isAuthenticated ? <Navigate to="/vault" replace /> : <LoginPage />}
+        element={
+          isAuthenticated ? (
+            <Navigate to="/dashboard" replace />
+          ) : (
+            <PublicLayout>
+              <LoginPage />
+            </PublicLayout>
+          )
+        }
       />
       <Route
         path="/register"
-        element={isAuthenticated ? <Navigate to="/vault" replace /> : <RegisterPage />}
-      />
-
-      {/* Protected Vault Route: Render LockScreen if authenticated but vault is locked */}
-      <Route
-        path="/vault"
         element={
-          !isAuthenticated ? (
-            <Navigate to="/login" replace />
-          ) : !isVaultUnlocked ? (
-            <LockScreenPage />
+          isAuthenticated ? (
+            <Navigate to="/dashboard" replace />
           ) : (
-            <VaultPage />
+            <PublicLayout>
+              <RegisterPage />
+            </PublicLayout>
           )
         }
       />
 
-      {/* Protected Settings Route */}
+      {/* Protected Dashboard & Vault Routes */}
+      <Route
+        path="/dashboard"
+        element={
+          <ProtectedRoute>
+            <DashboardPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/passwords"
+        element={
+          <ProtectedRoute>
+            <PasswordsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/generator"
+        element={
+          <ProtectedRoute>
+            <GeneratorPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/notes"
+        element={
+          <ProtectedRoute>
+            <NotesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/identities"
+        element={
+          <ProtectedRoute>
+            <IdentitiesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/cards"
+        element={
+          <ProtectedRoute>
+            <CardsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/security"
+        element={
+          <ProtectedRoute>
+            <SecurityCenterPage />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/settings"
-        element={!isAuthenticated ? <Navigate to="/login" replace /> : <SettingsPage />}
-      />
-
-      {/* Protected Security Auditor Route */}
-      <Route
-        path="/auditor"
         element={
-          !isAuthenticated ? (
-            <Navigate to="/login" replace />
-          ) : !isVaultUnlocked ? (
-            <LockScreenPage />
-          ) : (
-            <SecurityAuditorPage />
-          )
+          <ProtectedRoute requireUnlocked={false}>
+            <SettingsPage />
+          </ProtectedRoute>
         }
       />
+
+      {/* Legacy route aliases */}
+      <Route path="/vault" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/auditor" element={<Navigate to="/security" replace />} />
 
       {/* Catch-all */}
       <Route path="*" element={<Navigate to="/" replace />} />

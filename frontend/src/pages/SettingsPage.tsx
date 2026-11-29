@@ -1,17 +1,39 @@
 import React, { useEffect, useState } from 'react';
-import { Shield, Smartphone, Activity, User, Trash2, CheckCircle2, KeyRound, Copy, Check, AlertTriangle, ShieldCheck } from 'lucide-react';
+import {
+  Shield,
+  Smartphone,
+  Activity,
+  User,
+  Trash2,
+  CheckCircle2,
+  KeyRound,
+  Copy,
+  Check,
+  AlertTriangle,
+  ShieldCheck,
+  Palette,
+  Lock,
+  Moon,
+  Sun,
+  Clock,
+  EyeOff,
+} from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../components/ui/Card';
 import { Loading } from '../components/ui/Loading';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
+import { ephemeralKeyManager } from '../lib/crypto';
 import { SessionItem, SecurityEventItem } from '../types';
 import { toast } from '../store/useToastStore';
 
+type SettingsTab = 'profile' | 'security' | 'appearance' | 'privacy' | 'sessions' | 'events';
+
+const AUTOLOCK_OPTIONS = [1, 5, 10, 15, 30];
+
 export const SettingsPage: React.FC = () => {
   const { user, initAuth } = useAuthStore();
-  const [activeTab, setActiveTab] = useState<'profile' | '2fa' | 'sessions' | 'events'>('profile');
+  const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
 
   // Profile Form
   const [name, setName] = useState(user?.name || '');
@@ -20,7 +42,11 @@ export const SettingsPage: React.FC = () => {
   // 2FA Management State
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(!!user?.twoFactorEnabled);
   const [isSettingUp2FA, setIsSettingUp2FA] = useState(false);
-  const [totpSetupData, setTotpSetupData] = useState<{ secret: string; otpAuthUrl: string; recoveryCodes: string[] } | null>(null);
+  const [totpSetupData, setTotpSetupData] = useState<{
+    secret: string;
+    otpAuthUrl: string;
+    recoveryCodes: string[];
+  } | null>(null);
   const [verifyCode, setVerifyCode] = useState('');
   const [disableCode, setDisableCode] = useState('');
   const [isVerifying2FA, setIsVerifying2FA] = useState(false);
@@ -28,20 +54,45 @@ export const SettingsPage: React.FC = () => {
   const [hasCopiedSecret, setHasCopiedSecret] = useState(false);
   const [hasCopiedCodes, setHasCopiedCodes] = useState(false);
 
-  // Sessions
+  // Auto-Lock Timeout
+  const [autoLockMinutes, setAutoLockMinutes] = useState<number>(() => {
+    const saved = localStorage.getItem('vaultify_autolock_minutes');
+    const parsed = saved ? Number(saved) : 15;
+    return AUTOLOCK_OPTIONS.includes(parsed) ? parsed : 15;
+  });
+
+  // Appearance
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    return (localStorage.getItem('vaultify_theme') as 'dark' | 'light') || 'dark';
+  });
+
+  // Sessions & Events
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [isLoadingSessions, setIsLoadingSessions] = useState(false);
-
-  // Events
   const [events, setEvents] = useState<SecurityEventItem[]>([]);
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
 
   useEffect(() => {
-    if (user?.name) {
-      setName(user.name);
-    }
+    if (user?.name) setName(user.name);
     setTwoFactorEnabled(!!user?.twoFactorEnabled);
   }, [user]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    localStorage.setItem('vaultify_theme', theme);
+  }, [theme]);
+
+  const handleAutoLockChange = (minutes: number) => {
+    setAutoLockMinutes(minutes);
+    localStorage.setItem('vaultify_autolock_minutes', String(minutes));
+    ephemeralKeyManager.setAutoLockMinutes(minutes);
+    toast.success('Auto-Lock Updated', `Vault will automatically lock after ${minutes} minute${minutes > 1 ? 's' : ''} of inactivity.`);
+  };
 
   const loadSessions = async () => {
     setIsLoadingSessions(true);
@@ -68,17 +119,13 @@ export const SettingsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (activeTab === 'sessions') {
-      loadSessions();
-    } else if (activeTab === 'events') {
-      loadEvents();
-    }
+    if (activeTab === 'sessions') loadSessions();
+    else if (activeTab === 'events') loadEvents();
   }, [activeTab]);
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-
     setIsUpdatingProfile(true);
     try {
       await api.user.updateProfile(name.trim());
@@ -106,7 +153,7 @@ export const SettingsPage: React.FC = () => {
     try {
       const res = await api.auth.twoFactor.setup();
       setTotpSetupData(res.data || null);
-      toast.info('2FA Setup Initialized', 'Scan the secret into your authenticator app and save your recovery codes.');
+      toast.info('2FA Setup Initialized', 'Add the secret to your authenticator app and save your recovery codes.');
     } catch (err: any) {
       toast.error('2FA Setup Failed', err.message);
     } finally {
@@ -158,37 +205,42 @@ export const SettingsPage: React.FC = () => {
     } else {
       setHasCopiedCodes(true);
       setTimeout(() => setHasCopiedCodes(false), 2000);
-      toast.success('Copied', 'All 8 recovery codes copied to clipboard.');
+      toast.success('Copied', 'All recovery codes copied to clipboard.');
     }
   };
+
+  const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
+    { id: 'profile', label: 'Profile', icon: <User className="w-4 h-4" /> },
+    { id: 'security', label: 'Security', icon: <KeyRound className="w-4 h-4" /> },
+    { id: 'appearance', label: 'Appearance', icon: <Palette className="w-4 h-4" /> },
+    { id: 'privacy', label: 'Privacy', icon: <EyeOff className="w-4 h-4" /> },
+    { id: 'sessions', label: 'Sessions', icon: <Smartphone className="w-4 h-4" /> },
+    { id: 'events', label: 'Audit Log', icon: <Activity className="w-4 h-4" /> },
+  ];
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       <div>
-        <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-          <Shield className="w-6 h-6 text-cyan-400" />
+        <h1 className="text-xl font-display font-bold text-brand-text flex items-center gap-2">
+          <Shield className="w-5 h-5 text-brand-accent" />
           Account &amp; Security Settings
         </h1>
-        <p className="text-xs text-slate-400 mt-1">
-          Manage your account profile, active browser sessions, and security audit log.
+        <p className="text-sm text-brand-muted mt-0.5">
+          Manage your profile, 2FA, auto-lock, appearance, and security audit log.
         </p>
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-vault-800 gap-4 text-xs font-medium">
-        {[
-          { id: 'profile', label: 'Account Profile', icon: <User className="w-4 h-4" /> },
-          { id: '2fa', label: 'Two-Factor Auth (TOTP)', icon: <KeyRound className="w-4 h-4" /> },
-          { id: 'sessions', label: 'Active Sessions', icon: <Smartphone className="w-4 h-4" /> },
-          { id: 'events', label: 'Security Audit Log', icon: <Activity className="w-4 h-4" /> },
-        ].map((tab) => (
+      <div className="flex border-b border-brand-border gap-4 text-xs font-medium overflow-x-auto scrollbar-none">
+        {tabs.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id as any)}
-            className={`flex items-center gap-2 py-3 px-1 border-b-2 transition-all ${activeTab === tab.id
-                ? 'border-cyan-400 text-cyan-300 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-white'
-              }`}
+            onClick={() => setActiveTab(tab.id)}
+            className={`flex items-center gap-2 py-3 px-1 border-b-2 whitespace-nowrap transition-all ${
+              activeTab === tab.id
+                ? 'border-brand-accent text-brand-accent font-semibold'
+                : 'border-transparent text-brand-muted hover:text-brand-text'
+            }`}
           >
             {tab.icon}
             <span>{tab.label}</span>
@@ -198,262 +250,359 @@ export const SettingsPage: React.FC = () => {
 
       {/* Profile Tab */}
       {activeTab === 'profile' && (
-        <Card variant="default">
-          <CardHeader>
-            <CardTitle>Account Details</CardTitle>
-            <CardDescription>
+        <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-5">
+          <div>
+            <h2 className="font-display font-semibold text-brand-text">Account Details</h2>
+            <p className="text-xs text-brand-muted mt-0.5">
               Your name and verified email address associated with your encrypted vault.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleUpdateProfile} className="space-y-4 max-w-md">
-              <Input
-                label="Full Name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-
-              <Input
-                label="Email Address (Zero-Knowledge Identity)"
-                value={user?.email || ''}
-                readOnly
-                disabled
-                helperText="Email cannot be changed after cryptographic salt derivation."
-              />
-
-              <div className="pt-2">
-                <Button type="submit" variant="primary" size="sm" isLoading={isUpdatingProfile}>
-                  Save Profile Changes
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
+            </p>
+          </div>
+          <form onSubmit={handleUpdateProfile} className="space-y-4 max-w-md">
+            <Input
+              label="Full Name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+            <Input
+              label="Email Address (Zero-Knowledge Identity)"
+              value={user?.email || ''}
+              readOnly
+              disabled
+              helperText="Email cannot be changed after cryptographic salt derivation."
+            />
+            <div className="pt-2">
+              <Button type="submit" variant="primary" size="sm" isLoading={isUpdatingProfile}>
+                Save Profile Changes
+              </Button>
+            </div>
+          </form>
+        </div>
       )}
 
-      {/* Two-Factor Authentication Tab */}
-      {activeTab === '2fa' && (
+      {/* Security Tab (2FA + Auto-Lock) */}
+      {activeTab === 'security' && (
         <div className="space-y-6">
-          <Card variant="default">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <KeyRound className="w-5 h-5 text-cyan-400" />
-                    Two-Factor Authentication (RFC 6238 TOTP)
-                  </CardTitle>
-                  <CardDescription>
-                    Enforce a second authentication factor using an authenticator app (Google Authenticator, Authy, 1Password).
-                  </CardDescription>
-                </div>
-                <div>
-                  {twoFactorEnabled ? (
-                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5" /> Active
-                    </span>
-                  ) : (
-                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center gap-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5" /> Inactive
-                    </span>
-                  )}
-                </div>
+          {/* Auto-Lock Timeout Card */}
+          <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="font-display font-semibold text-brand-text flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-brand-accent" />
+                  Vault Auto-Lock Timeout
+                </h2>
+                <p className="text-xs text-brand-muted mt-0.5">
+                  Automatically scrub in-memory encryption keys after inactivity.
+                </p>
               </div>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {twoFactorEnabled ? (
-                <div className="space-y-6">
-                  <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 space-y-1">
-                    <p className="font-semibold flex items-center gap-1.5">
-                      <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                      Two-Factor Protection is Currently Enabled
-                    </p>
-                    <p className="text-slate-300">
-                      Your master password and a 6-digit TOTP code (or emergency recovery code) are required to complete authentication challenges.
-                    </p>
-                  </div>
+              <span className="px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-brand-accent/15 text-brand-accent border border-brand-accent/30">
+                {autoLockMinutes} min
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {AUTOLOCK_OPTIONS.map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => handleAutoLockChange(mins)}
+                  className={`px-4 py-2 rounded-xl text-xs font-medium border transition-all ${
+                    autoLockMinutes === mins
+                      ? 'bg-brand-accent text-brand-bg border-brand-accent font-semibold shadow-glow-brand'
+                      : 'bg-brand-surface border-brand-border text-brand-muted hover:border-brand-accent/40 hover:text-brand-text'
+                  }`}
+                >
+                  {mins} {mins === 1 ? 'Minute' : 'Minutes'}
+                </button>
+              ))}
+            </div>
+          </div>
 
-                  {/* Disable 2FA Section */}
-                  <form onSubmit={handleDisable2FA} className="max-w-md space-y-3 pt-4 border-t border-vault-800">
-                    <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                      Disable Two-Factor Authentication
+          {/* 2FA Card */}
+          <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-6">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h2 className="font-display font-semibold text-brand-text flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-brand-accent" />
+                  Two-Factor Authentication (RFC 6238 TOTP)
+                </h2>
+                <p className="text-xs text-brand-muted mt-0.5">
+                  Enforce a second authentication factor using an authenticator app.
+                </p>
+              </div>
+              {twoFactorEnabled ? (
+                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-brand-accent/15 text-brand-accent border border-brand-accent/30 flex items-center gap-1.5 shrink-0">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Active
+                </span>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center gap-1.5 shrink-0">
+                  <AlertTriangle className="w-3.5 h-3.5" /> Inactive
+                </span>
+              )}
+            </div>
+
+            {twoFactorEnabled ? (
+              <div className="space-y-6">
+                <div className="p-4 rounded-xl bg-brand-accent/10 border border-brand-accent/20 text-xs text-brand-accentLight space-y-1">
+                  <p className="font-semibold flex items-center gap-1.5 text-brand-accent">
+                    <ShieldCheck className="w-4 h-4" />
+                    Two-Factor Protection is Currently Enabled
+                  </p>
+                  <p className="text-brand-muted">
+                    Your master password and a 6-digit TOTP code (or emergency recovery code) are required to complete authentication challenges.
+                  </p>
+                </div>
+
+                <form onSubmit={handleDisable2FA} className="max-w-md space-y-3 pt-4 border-t border-brand-border">
+                  <h3 className="text-xs font-bold text-brand-text uppercase tracking-wider">
+                    Disable Two-Factor Authentication
+                  </h3>
+                  <p className="text-xs text-brand-muted">
+                    To disable 2FA, enter a current 6-digit code or an unused recovery code.
+                  </p>
+                  <Input
+                    label="Verification Code"
+                    placeholder="e.g. 123456 or ABCD-1234"
+                    value={disableCode}
+                    onChange={(e) => setDisableCode(e.target.value)}
+                    required
+                  />
+                  <Button
+                    type="submit"
+                    variant="danger"
+                    size="sm"
+                    isLoading={isDisabling2FA}
+                    disabled={!disableCode.trim()}
+                  >
+                    Disable 2FA Protection
+                  </Button>
+                </form>
+              </div>
+            ) : totpSetupData ? (
+              <div className="space-y-6">
+                <div className="p-4 rounded-xl bg-brand-accent/10 border border-brand-accent/20 space-y-3">
+                  <h3 className="text-xs font-bold text-brand-accent uppercase tracking-wider">
+                    Step 1: Add Secret to Your Authenticator App
+                  </h3>
+                  <p className="text-xs text-brand-muted">
+                    Enter the key below manually into Google Authenticator, Authy, or your preferred authenticator app:
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <code className="px-3 py-2 rounded-lg bg-brand-surface border border-brand-border font-mono text-brand-accent text-sm tracking-wider flex-1 select-all break-all">
+                      {totpSetupData.secret}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => copyToClipboard(totpSetupData.secret, 'secret')}
+                      leftIcon={hasCopiedSecret ? <Check className="w-3.5 h-3.5 text-brand-accent" /> : <Copy className="w-3.5 h-3.5" />}
+                    >
+                      {hasCopiedSecret ? 'Copied' : 'Copy'}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-400" /> Step 2: Save Emergency Recovery Codes
                     </h3>
-                    <p className="text-xs text-slate-400">
-                      To disable 2FA, enter a current 6-digit code or an unused recovery code.
-                    </p>
-                    <Input
-                      label="Verification Code"
-                      placeholder="e.g. 123456 or ABCD-1234"
-                      value={disableCode}
-                      onChange={(e) => setDisableCode(e.target.value)}
-                      required
-                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => copyToClipboard(totpSetupData.recoveryCodes.join('\n'), 'codes')}
+                      leftIcon={hasCopiedCodes ? <Check className="w-3.5 h-3.5 text-brand-accent" /> : <Copy className="w-3.5 h-3.5" />}
+                    >
+                      {hasCopiedCodes ? 'Copied Codes' : 'Copy All'}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-brand-muted">
+                    If you lose access to your authenticator app, these single-use recovery codes are the only way to access your account:
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {totpSetupData.recoveryCodes.map((code, idx) => (
+                      <div
+                        key={idx}
+                        className="px-2.5 py-1.5 rounded-lg bg-brand-surface border border-brand-border font-mono text-xs text-center text-amber-300 select-all"
+                      >
+                        {code}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <form onSubmit={handleEnable2FA} className="space-y-4 max-w-md pt-2">
+                  <h3 className="text-xs font-bold text-brand-text uppercase tracking-wider">
+                    Step 3: Verify &amp; Activate
+                  </h3>
+                  <Input
+                    label="6-Digit Verification Code"
+                    placeholder="e.g. 123456"
+                    value={verifyCode}
+                    onChange={(e) => setVerifyCode(e.target.value)}
+                    maxLength={6}
+                    required
+                    autoFocus
+                    helperText="Enter the dynamic 6-digit code currently generated by your app."
+                  />
+                  <div className="flex items-center gap-3">
                     <Button
                       type="submit"
-                      variant="danger"
-                      size="sm"
-                      isLoading={isDisabling2FA}
-                      disabled={!disableCode.trim()}
+                      variant="primary"
+                      size="md"
+                      isLoading={isVerifying2FA}
+                      disabled={verifyCode.length !== 6}
                     >
-                      Disable 2FA Protection
+                      Activate Two-Factor Authentication
                     </Button>
-                  </form>
-                </div>
-              ) : totpSetupData ? (
-                <div className="space-y-6 animate-in fade-in duration-300">
-                  <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-3">
-                    <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider">
-                      Step 1: Add Secret to Your Authenticator App
-                    </h3>
-                    <p className="text-xs text-slate-300">
-                      Enter the key below manually into Google Authenticator, Authy, Bitwarden, or your preferred authenticator app:
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <code className="px-3 py-2 rounded-lg bg-vault-950 border border-vault-800 font-mono text-cyan-400 text-sm tracking-wider flex-1 select-all break-all">
-                        {totpSetupData.secret}
-                      </code>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => copyToClipboard(totpSetupData.secret, 'secret')}
-                        leftIcon={hasCopiedSecret ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      >
-                        {hasCopiedSecret ? 'Copied' : 'Copy'}
-                      </Button>
-                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="md"
+                      onClick={() => {
+                        setTotpSetupData(null);
+                        setVerifyCode('');
+                      }}
+                    >
+                      Cancel
+                    </Button>
                   </div>
+                </form>
+              </div>
+            ) : (
+              <div className="space-y-4 max-w-lg">
+                <p className="text-xs text-brand-muted leading-relaxed">
+                  Two-Factor Authentication adds an extra layer of protection to your account. In addition to your master password proof, you will be required to submit a 6-digit time-based code generated by your authenticator app whenever you log in.
+                </p>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={handleInitiate2FASetup}
+                  isLoading={isSettingUp2FA}
+                  leftIcon={<KeyRound className="w-4 h-4" />}
+                >
+                  Set Up Two-Factor Authentication
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
-                  <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-                        <AlertTriangle className="w-4 h-4 text-amber-400" /> Step 2: Save Emergency Recovery Codes
-                      </h3>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => copyToClipboard(totpSetupData.recoveryCodes.join('\n'), 'codes')}
-                        leftIcon={hasCopiedCodes ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      >
-                        {hasCopiedCodes ? 'Copied Codes' : 'Copy All'}
-                      </Button>
-                    </div>
-                    <p className="text-xs text-slate-300">
-                      If you lose access to your authenticator app, these single-use recovery codes are the only way to access your account:
-                    </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {totpSetupData.recoveryCodes.map((code, idx) => (
-                        <div
-                          key={idx}
-                          className="px-2.5 py-1.5 rounded-lg bg-vault-950 border border-vault-800 font-mono text-xs text-center text-amber-300 select-all"
-                        >
-                          {code}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+      {/* Appearance Tab */}
+      {activeTab === 'appearance' && (
+        <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-5">
+          <div>
+            <h2 className="font-display font-semibold text-brand-text">Theme &amp; Display</h2>
+            <p className="text-xs text-brand-muted mt-0.5">
+              Customize your Vaultify interface appearance.
+            </p>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-4 max-w-lg">
+            <button
+              type="button"
+              onClick={() => setTheme('dark')}
+              className={`p-4 rounded-xl border text-left transition-all flex items-center gap-3 ${
+                theme === 'dark'
+                  ? 'bg-brand-accent/15 border-brand-accent text-brand-text'
+                  : 'bg-brand-surface border-brand-border text-brand-muted hover:border-brand-accent/40'
+              }`}
+            >
+              <Moon className={`w-5 h-5 ${theme === 'dark' ? 'text-brand-accent' : 'text-brand-muted'}`} />
+              <div>
+                <div className="text-sm font-semibold">Cyber Dark (Default)</div>
+                <div className="text-xs text-brand-muted">Deep emerald &amp; obsidian</div>
+              </div>
+            </button>
 
-                  {/* Verification Form */}
-                  <form onSubmit={handleEnable2FA} className="space-y-4 max-w-md pt-2">
-                    <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
-                      Step 3: Verify &amp; Activate
-                    </h3>
-                    <Input
-                      label="6-Digit Verification Code"
-                      placeholder="e.g. 123456"
-                      value={verifyCode}
-                      onChange={(e) => setVerifyCode(e.target.value)}
-                      maxLength={6}
-                      required
-                      autoFocus
-                      helperText="Enter the dynamic 6-digit code currently generated by your app."
-                    />
-                    <div className="flex items-center gap-3">
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="md"
-                        isLoading={isVerifying2FA}
-                        disabled={verifyCode.length !== 6}
-                      >
-                        Activate Two-Factor Authentication
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="md"
-                        onClick={() => {
-                          setTotpSetupData(null);
-                          setVerifyCode('');
-                        }}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </form>
-                </div>
-              ) : (
-                <div className="space-y-4 max-w-lg">
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    Two-Factor Authentication adds an extra layer of protection to your account. In addition to your master password proof, you will be required to submit a 6-digit time-based code generated by your authenticator app whenever you log in.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="md"
-                    onClick={handleInitiate2FASetup}
-                    isLoading={isSettingUp2FA}
-                    leftIcon={<KeyRound className="w-4 h-4" />}
-                  >
-                    Set Up Two-Factor Authentication
-                  </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+            <button
+              type="button"
+              onClick={() => setTheme('light')}
+              className={`p-4 rounded-xl border text-left transition-all flex items-center gap-3 ${
+                theme === 'light'
+                  ? 'bg-brand-accent/15 border-brand-accent text-brand-text'
+                  : 'bg-brand-surface border-brand-border text-brand-muted hover:border-brand-accent/40'
+              }`}
+            >
+              <Sun className={`w-5 h-5 ${theme === 'light' ? 'text-brand-accent' : 'text-brand-muted'}`} />
+              <div>
+                <div className="text-sm font-semibold">Light Mode</div>
+                <div className="text-xs text-brand-muted">High-contrast daylight</div>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Privacy Tab */}
+      {activeTab === 'privacy' && (
+        <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-5">
+          <div>
+            <h2 className="font-display font-semibold text-brand-text flex items-center gap-2">
+              <Lock className="w-4 h-4 text-brand-accent" />
+              Zero-Knowledge Privacy Guarantee
+            </h2>
+            <p className="text-xs text-brand-muted mt-0.5">
+              How Vaultify handles your cryptographic keys and encrypted vault data.
+            </p>
+          </div>
+          <div className="space-y-3 text-xs text-brand-muted leading-relaxed">
+            <div className="p-4 rounded-xl bg-brand-surface border border-brand-border">
+              <div className="font-semibold text-brand-text mb-1">1. Local Key Derivation</div>
+              Your Master Password never leaves your browser. Encryption keys are derived locally using PBKDF2-SHA-512 (600,000 iterations) and stored only in volatile memory as non-extractable WebCrypto <code className="text-brand-accent">CryptoKey</code> objects.
+            </div>
+            <div className="p-4 rounded-xl bg-brand-surface border border-brand-border">
+              <div className="font-semibold text-brand-text mb-1">2. Client-Side AES-256-GCM</div>
+              All passwords, notes, cards, and identities are encrypted locally with AES-256-GCM before being transmitted to the server. Our database only stores opaque ciphertext blobs.
+            </div>
+            <div className="p-4 rounded-xl bg-brand-surface border border-brand-border">
+              <div className="font-semibold text-brand-text mb-1">3. Zero-Persistence Memory</div>
+              Decrypted vault items and encryption keys are never written to <code className="text-brand-accent">localStorage</code>, <code className="text-brand-accent">sessionStorage</code>, or cookies. Locking the vault immediately scrubs keys from memory.
+            </div>
+          </div>
         </div>
       )}
 
       {/* Sessions Tab */}
       {activeTab === 'sessions' && (
-        <Card variant="default">
-          <CardHeader>
-            <CardTitle>Active Devices &amp; Sessions</CardTitle>
-            <CardDescription>
+        <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-4">
+          <div>
+            <h2 className="font-display font-semibold text-brand-text">Active Devices &amp; Sessions</h2>
+            <p className="text-xs text-brand-muted mt-0.5">
               All active authenticated sessions across your devices. Tokens are hashed in the database.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {isLoadingSessions ? (
-              <Loading size="md" label="Loading active sessions..." />
-            ) : sessions.length === 0 ? (
-              <p className="text-xs text-slate-400">No active sessions found.</p>
-            ) : (
-              sessions.map((s) => (
+            </p>
+          </div>
+          {isLoadingSessions ? (
+            <Loading size="md" label="Loading active sessions..." />
+          ) : sessions.length === 0 ? (
+            <p className="text-xs text-brand-muted">No active sessions found.</p>
+          ) : (
+            <div className="space-y-3">
+              {sessions.map((s) => (
                 <div
                   key={s.id}
-                  className="p-3.5 rounded-xl bg-vault-950 border border-vault-800 flex items-center justify-between gap-4"
+                  className="p-3.5 rounded-xl bg-brand-surface border border-brand-border flex items-center justify-between gap-4"
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <Smartphone className="w-4 h-4 text-cyan-400 shrink-0" />
-                      <span className="text-xs font-semibold text-white truncate">
+                      <Smartphone className="w-4 h-4 text-brand-accent shrink-0" />
+                      <span className="text-xs font-semibold text-brand-text truncate">
                         {s.userAgent || 'Unknown Device Browser'}
                       </span>
                       {s.isCurrent && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 font-medium">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-brand-accent/15 text-brand-accent border border-brand-accent/30 flex items-center gap-1 font-medium">
                           <CheckCircle2 className="w-3 h-3" /> This Device
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-400 font-mono flex items-center gap-3">
+                    <div className="text-[11px] text-brand-muted font-mono flex items-center gap-3">
                       <span>IP: {s.ipAddress || '127.0.0.1'}</span>
                       <span>•</span>
                       <span>Expires: {new Date(s.expiresAt).toLocaleDateString()}</span>
                     </div>
                   </div>
-
                   {!s.isCurrent && (
                     <Button
                       variant="danger"
@@ -465,54 +614,52 @@ export const SettingsPage: React.FC = () => {
                     </Button>
                   )}
                 </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Events Tab */}
       {activeTab === 'events' && (
-        <Card variant="default">
-          <CardHeader>
-            <CardTitle>Security Audit Log</CardTitle>
-            <CardDescription>
+        <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-4">
+          <div>
+            <h2 className="font-display font-semibold text-brand-text">Security Audit Log</h2>
+            <p className="text-xs text-brand-muted mt-0.5">
               Cryptographically verified history of authentication attempts and vault modifications.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {isLoadingEvents ? (
-              <Loading size="md" label="Loading security audit records..." />
-            ) : events.length === 0 ? (
-              <p className="text-xs text-slate-400">No security events recorded.</p>
-            ) : (
-              <div className="space-y-2">
-                {events.map((ev, index) => (
-                  <div
-                    key={index}
-                    className="p-3 rounded-lg bg-vault-950 border border-vault-800 flex items-center justify-between text-xs"
-                  >
-                    <div className="space-y-0.5">
-                      <span className="font-semibold text-cyan-300 font-mono">
-                        {ev.eventType}
-                      </span>
-                      {ev.metadata ? (
-                        <p className="text-[11px] text-slate-400 font-mono">
-                          {typeof ev.metadata === 'object'
-                            ? JSON.stringify(ev.metadata)
-                            : String(ev.metadata)}
-                        </p>
-                      ) : null}
-                    </div>
-                    <span className="text-[11px] text-slate-500 font-mono shrink-0">
-                      {new Date(ev.timestamp).toLocaleString()}
+            </p>
+          </div>
+          {isLoadingEvents ? (
+            <Loading size="md" label="Loading security audit records..." />
+          ) : events.length === 0 ? (
+            <p className="text-xs text-brand-muted">No security events recorded.</p>
+          ) : (
+            <div className="space-y-2">
+              {events.map((ev, index) => (
+                <div
+                  key={ev.id || index}
+                  className="p-3 rounded-xl bg-brand-surface border border-brand-border flex items-center justify-between gap-4 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <span className="font-semibold text-brand-accent font-mono">
+                      {ev.eventType}
                     </span>
+                    {ev.metadata ? (
+                      <p className="text-[11px] text-brand-muted font-mono truncate">
+                        {typeof ev.metadata === 'object'
+                          ? JSON.stringify(ev.metadata)
+                          : String(ev.metadata)}
+                      </p>
+                    ) : null}
                   </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                  <span className="text-[11px] text-brand-muted font-mono shrink-0">
+                    {new Date(ev.timestamp).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

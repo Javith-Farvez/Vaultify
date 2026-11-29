@@ -8,7 +8,7 @@
     "backend"
   ],
   "scripts": {
-    "dev": "npm run dev --workspaces",
+    "dev": "concurrently -n \"api,app\" -c \"cyan,magenta\" \"npm run dev:backend\" \"npm run dev:frontend\"",
     "dev:frontend": "npm run dev --workspace=frontend",
     "dev:backend": "npm run dev --workspace=backend",
     "build": "npm run build --workspaces",
@@ -32,6 +32,7 @@
   "license": "MIT",
   "devDependencies": {
     "@types/pg": "^8.23.1",
+    "concurrently": "^10.0.7",
     "embedded-postgres": "^19.0.0-beta.20",
     "pg": "^8.23.1",
     "vitest": "^5.1.2"

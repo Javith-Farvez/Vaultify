@@ -78,6 +78,16 @@ class EphemeralKeyManager {
     }
   }
 
+  /**
+   * Updates the inactivity auto-lock timeout and resets the timer if unlocked.
+   */
+  public setAutoLockMinutes(minutes: number): void {
+    this.autoLockMinutes = minutes;
+    if (this.activeKey) {
+      this.resetAutoLockTimer();
+    }
+  }
+
   private resetAutoLockTimer(): void {
     if (this.autoLockTimeoutId) {
       clearTimeout(this.autoLockTimeoutId);

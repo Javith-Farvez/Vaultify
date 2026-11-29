@@ -38,10 +38,18 @@ export interface VaultItem {
   notes?: string;
   tags?: string[];
   favorite?: boolean;
+  // Card fields
   cardholderName?: string;
   cardNumber?: string;
   cardExpiry?: string;
   cardCvv?: string;
+  // Identity fields
+  fullName?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  dateOfBirth?: string;
+  category?: string;
   createdAt: string;
   updatedAt: string;
 }

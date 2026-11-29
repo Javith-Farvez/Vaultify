@@ -36,6 +36,13 @@ export const ItemModal: React.FC<Props> = ({
   const [cardExpiry, setCardExpiry] = useState('');
   const [cardCvv, setCardCvv] = useState('');
 
+  // Identity specific fields
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+
   // Password Generator Modal State
   const [isGeneratorOpen, setIsGeneratorOpen] = useState(false);
 
@@ -53,6 +60,11 @@ export const ItemModal: React.FC<Props> = ({
       setCardNumber(initialItem.cardNumber || '');
       setCardExpiry(initialItem.cardExpiry || '');
       setCardCvv(initialItem.cardCvv || '');
+      setFullName(initialItem.fullName || '');
+      setEmail(initialItem.email || '');
+      setPhone(initialItem.phone || '');
+      setAddress(initialItem.address || '');
+      setDateOfBirth(initialItem.dateOfBirth || '');
     } else {
       setType('login');
       setTitle('');
@@ -66,6 +78,11 @@ export const ItemModal: React.FC<Props> = ({
       setCardNumber('');
       setCardExpiry('');
       setCardCvv('');
+      setFullName('');
+      setEmail('');
+      setPhone('');
+      setAddress('');
+      setDateOfBirth('');
     }
   }, [initialItem, isOpen]);
 
@@ -92,21 +109,26 @@ export const ItemModal: React.FC<Props> = ({
       cardNumber: cardNumber.trim(),
       cardExpiry: cardExpiry.trim(),
       cardCvv: cardCvv.trim(),
+      fullName: fullName.trim(),
+      email: email.trim(),
+      phone: phone.trim(),
+      address: address.trim(),
+      dateOfBirth: dateOfBirth.trim(),
     });
     onClose();
   };
 
   return (
     <>
-      <div className="fixed inset-0 z-50 bg-vault-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-        <Card variant="glow" className="max-w-lg w-full max-h-[90vh] overflow-y-auto border-cyan-500/30">
+      <div className="fixed inset-0 z-50 bg-brand-bg/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <Card variant="glow" className="max-w-lg w-full max-h-[90vh] overflow-y-auto bg-brand-card border-brand-border">
           <CardHeader className="flex flex-row items-center justify-between pb-3">
-            <CardTitle className="text-base sm:text-lg">
+            <CardTitle className="text-base sm:text-lg text-brand-text">
               {initialItem ? 'Edit Vault Item' : 'Add New Vault Item'}
             </CardTitle>
             <button
               onClick={onClose}
-              className="text-slate-400 hover:text-white p-1 rounded-lg focus:outline-none"
+              className="text-brand-muted hover:text-brand-text p-1 rounded-lg focus:outline-none"
             >
               <X className="w-5 h-5" />
             </button>
@@ -128,8 +150,8 @@ export const ItemModal: React.FC<Props> = ({
                     onClick={() => setType(t.id as VaultItemType)}
                     className={`flex flex-col items-center gap-1.5 p-2 rounded-xl text-xs font-medium border transition-all ${
                       type === t.id
-                        ? 'bg-cyan-500/15 border-cyan-500 text-cyan-300'
-                        : 'bg-vault-950 border-vault-800 text-slate-400 hover:text-slate-200'
+                        ? 'bg-brand-accent/15 border-brand-accent text-brand-accent'
+                        : 'bg-brand-surface border-brand-border text-brand-muted hover:text-brand-text'
                     }`}
                   >
                     {t.icon}
@@ -238,6 +260,45 @@ export const ItemModal: React.FC<Props> = ({
                       isPasswordToggleable
                     />
                   </div>
+                </>
+              )}
+
+              {/* Identity Fields */}
+              {type === 'identity' && (
+                <>
+                  <Input
+                    label="Full Name"
+                    placeholder="Alice Johnson"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Input
+                      label="Email"
+                      type="email"
+                      placeholder="alice@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                    <Input
+                      label="Phone"
+                      placeholder="+1 (555) 123-4567"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                    />
+                  </div>
+                  <Input
+                    label="Address"
+                    placeholder="123 Privacy Ave, San Francisco, CA"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                  />
+                  <Input
+                    label="Date of Birth"
+                    placeholder="YYYY-MM-DD"
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
+                  />
                 </>
               )}
 
