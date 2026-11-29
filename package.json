@@ -1,0 +1,39 @@
+{
+  "name": "vaultify-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vaultify - Zero-Knowledge Password Manager. Your Secrets. Your Keys. Your Control.",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspaces",
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "dev:backend": "npm run dev --workspace=backend",
+    "build": "npm run build --workspaces",
+    "build:frontend": "npm run build --workspace=frontend",
+    "build:backend": "npm run build --workspace=backend",
+    "test": "npm run test --workspaces",
+    "prisma:generate": "npm run prisma:generate --workspace=backend",
+    "seed": "npm run prisma:seed --workspace=backend",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down"
+  },
+  "keywords": [
+    "password-manager",
+    "zero-knowledge",
+    "cryptography",
+    "security",
+    "aes-gcm-256",
+    "argon2id"
+  ],
+  "author": "Vaultify Team",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "embedded-postgres": "^19.0.0-beta.20",
+    "pg": "^8.23.1",
+    "vitest": "^5.1.2"
+  }
+}

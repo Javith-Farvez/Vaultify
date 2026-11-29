@@ -1,0 +1,280 @@
+import crypto from 'crypto';
+import prisma from '../config/database.js';
+import { env } from '../config/environment.js';
+import { ConflictError, UnauthorizedError } from '../utils/errors.js';
+import { RegisterInput, LoginInput } from '../validators/auth.validator.js';
+import { TotpService } from './totp.service.js';
+import { logger } from '../utils/logger.js';
+
+export class AuthService {
+  /**
+   * Encrypts the client's auth proof verifier at rest using the server's AUTH_PROTOCOL_SECRET.
+   */
+  private static encryptVerifier(verifier: string): string {
+    const iv = crypto.randomBytes(12);
+    const key = crypto.createHash('sha256').update(env.AUTH_PROTOCOL_SECRET).digest();
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    let encrypted = cipher.update(verifier, 'utf8', 'hex');
+    encrypted += cipher.final('hex');
+    const tag = cipher.getAuthTag();
+    // Format: iv:tag:ciphertext
+    return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted}`;
+  }
+
+  /**
+   * Decrypts the stored auth verifier using the server's AUTH_PROTOCOL_SECRET.
+   */
+  private static decryptVerifier(encryptedEnvelope: string): string {
+    const parts = encryptedEnvelope.split(':');
+    if (parts.length !== 3) {
+      throw new Error('Malformed encrypted verifier');
+    }
+    const [ivHex, tagHex, cipherHex] = parts;
+    const iv = Buffer.from(ivHex, 'hex');
+    const tag = Buffer.from(tagHex, 'hex');
+    const key = crypto.createHash('sha256').update(env.AUTH_PROTOCOL_SECRET).digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    let decrypted = decipher.update(cipherHex, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return decrypted;
+  }
+
+  /**
+   * Registers a new user with zero-knowledge cryptographic parameters.
+   * Initializes their primary empty vault.
+   */
+  public static async register(input: RegisterInput) {
+    const existing = await prisma.user.findUnique({
+      where: { email: input.email },
+    });
+
+    if (existing) {
+      throw new ConflictError('An account with this email address already exists');
+    }
+
+    const encryptedVerifier = this.encryptVerifier(input.authVerifier);
+
+    const user = await prisma.user.create({
+      data: {
+        name: input.name,
+        email: input.email,
+        authSalt: input.authSalt,
+        authVerifier: encryptedVerifier,
+        twoFactorEnabled: false,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        twoFactorEnabled: true,
+        createdAt: true,
+      },
+    });
+
+    // Automatically create empty vault structure
+    await prisma.vault.create({
+      data: {
+        userId: user.id,
+        version: 1,
+        encryptedBlob: JSON.stringify({
+          version: 1,
+          algorithm: 'AES-256-GCM',
+          initialized: true,
+          empty: true,
+          updatedAt: new Date().toISOString(),
+        }),
+      },
+    });
+
+    await prisma.securityEvent.create({
+      data: {
+        userId: user.id,
+        eventType: 'USER_REGISTERED',
+        metadata: JSON.stringify({ email: user.email }),
+      },
+    });
+
+    logger.security('User registered successfully', { userId: user.id });
+    return user;
+  }
+
+  /**
+   * Generates a single-use, 2-minute cryptographic challenge for the user.
+   */
+  public static async requestChallenge(email: string) {
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, authSalt: true, twoFactorEnabled: true },
+    });
+
+    if (!user) {
+      // Generate synthetic salt and challenge to prevent account enumeration timing attacks
+      const syntheticSalt = crypto.randomBytes(32).toString('base64');
+      const syntheticChallenge = crypto.randomBytes(32).toString('hex');
+      return {
+        challenge: syntheticChallenge,
+        authSalt: syntheticSalt,
+        twoFactorRequired: false,
+      };
+    }
+
+    // Invalidate any existing unused challenges for this user
+    await prisma.authChallenge.deleteMany({
+      where: { userId: user.id, usedAt: null },
+    });
+
+    const challenge = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + 2 * 60 * 1000); // 2 minutes
+
+    await prisma.authChallenge.create({
+      data: {
+        userId: user.id,
+        challenge,
+        expiresAt,
+      },
+    });
+
+    return {
+      challenge,
+      authSalt: user.authSalt,
+      twoFactorRequired: user.twoFactorEnabled,
+    };
+  }
+
+  /**
+   * Verifies the client's single-use challenge response.
+   * Protects against replay, timing, and dictionary attacks.
+   */
+  public static async login(input: LoginInput) {
+    const user = await prisma.user.findUnique({
+      where: { email: input.email },
+    });
+
+    if (!user) {
+      throw new UnauthorizedError('Invalid authentication credentials');
+    }
+
+    // Retrieve active challenge
+    const activeChallenge = await prisma.authChallenge.findUnique({
+      where: { challenge: input.challenge },
+    });
+
+    if (
+      !activeChallenge ||
+      activeChallenge.userId !== user.id ||
+      activeChallenge.usedAt !== null ||
+      new Date() > activeChallenge.expiresAt
+    ) {
+      await prisma.securityEvent.create({
+        data: {
+          userId: user.id,
+          eventType: 'AUTH_CHALLENGE_EXPIRED_OR_REPLAY',
+          metadata: JSON.stringify({ email: input.email }),
+        },
+      });
+      throw new UnauthorizedError('Authentication challenge expired or invalid');
+    }
+
+    // Mark challenge as used immediately (single-use anti-replay)
+    await prisma.authChallenge.update({
+      where: { id: activeChallenge.id },
+      data: { usedAt: new Date() },
+    });
+
+    // Decrypt stored verifier
+    let rawVerifier: string;
+    try {
+      rawVerifier = this.decryptVerifier(user.authVerifier);
+    } catch {
+      throw new UnauthorizedError('Invalid authentication credentials');
+    }
+
+    // Expected client response: HMAC-SHA256(rawVerifier, challenge)
+    const expectedResponse = crypto
+      .createHmac('sha256', rawVerifier)
+      .update(input.challenge)
+      .digest('hex');
+
+    // Constant-time comparison
+    const clientResponseBuf = Buffer.from(input.clientResponse, 'utf8');
+    const expectedResponseBuf = Buffer.from(expectedResponse, 'utf8');
+
+    if (
+      clientResponseBuf.length !== expectedResponseBuf.length ||
+      !crypto.timingSafeEqual(clientResponseBuf, expectedResponseBuf)
+    ) {
+      await prisma.securityEvent.create({
+        data: {
+          userId: user.id,
+          eventType: 'AUTH_LOGIN_FAILED',
+          metadata: JSON.stringify({ email: input.email }),
+        },
+      });
+      logger.security('Authentication failure: response verification failed', { userId: user.id });
+      throw new UnauthorizedError('Invalid authentication credentials');
+    }
+
+    // Verify Two-Factor Authentication if enabled
+    if (user.twoFactorEnabled) {
+      if (!input.totpCode) {
+        throw new UnauthorizedError('Two-factor authentication code is required');
+      }
+      const codeOrRec = input.totpCode.trim();
+      let twoFactorVerified = false;
+
+      if (codeOrRec.length === 6 && user.encryptedTotpSecret) {
+        try {
+          const secret = TotpService.decryptTotpSecret(user.encryptedTotpSecret);
+          twoFactorVerified = TotpService.verifyCode(secret, codeOrRec);
+        } catch {
+          twoFactorVerified = false;
+        }
+      }
+
+      if (!twoFactorVerified) {
+        // Check recovery code
+        const codeHash = crypto.createHash('sha256').update(codeOrRec.toUpperCase()).digest('hex');
+        const rec = await prisma.recoveryCode.findFirst({
+          where: { userId: user.id, codeHash, usedAt: null },
+        });
+        if (rec) {
+          twoFactorVerified = true;
+          await prisma.recoveryCode.update({
+            where: { id: rec.id },
+            data: { usedAt: new Date() },
+          });
+        }
+      }
+
+      if (!twoFactorVerified) {
+        await prisma.securityEvent.create({
+          data: {
+            userId: user.id,
+            eventType: 'AUTH_2FA_FAILED',
+            metadata: JSON.stringify({ email: input.email }),
+          },
+        });
+        logger.security('Authentication failure: 2FA verification failed', { userId: user.id });
+        throw new UnauthorizedError('Invalid Two-Factor Authentication or Recovery Code');
+      }
+    }
+
+    await prisma.securityEvent.create({
+      data: {
+        userId: user.id,
+        eventType: 'AUTH_LOGIN_SUCCESS',
+        metadata: JSON.stringify({ email: user.email }),
+      },
+    });
+
+    logger.security('User authenticated successfully', { userId: user.id });
+
+    return {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      twoFactorEnabled: user.twoFactorEnabled,
+    };
+  }
+}

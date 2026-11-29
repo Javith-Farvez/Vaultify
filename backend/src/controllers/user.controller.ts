@@ -1,0 +1,118 @@
+import { Request, Response, NextFunction } from 'express';
+import prisma from '../config/database.js';
+import { sendSuccess } from '../utils/responses.js';
+import { NotFoundError, UnauthorizedError } from '../utils/errors.js';
+
+export class UserController {
+  /**
+   * GET /api/user/profile
+   * Returns user's profile without exposing authentication verifiers or salts.
+   */
+  public static async getProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          twoFactorEnabled: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+      if (!user) {
+        throw new NotFoundError('User not found');
+      }
+
+      sendSuccess(res, user, 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * PUT /api/user/profile
+   * Updates non-sensitive user profile details.
+   */
+  public static async updateProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+
+      const { name } = req.body;
+      if (!name || typeof name !== 'string' || name.trim().length < 2) {
+        res.status(400).json({ success: false, error: { message: 'Valid name is required' } });
+        return;
+      }
+
+      const updatedUser = await prisma.user.update({
+        where: { id: req.user.id },
+        data: { name: name.trim() },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          twoFactorEnabled: true,
+          updatedAt: true,
+        },
+      });
+
+      sendSuccess(res, updatedUser, 200, 'Profile updated successfully');
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/user/security
+   * Returns security summary without exposing any cryptographic secrets.
+   */
+  public static async getSecurityOverview(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+
+      const activeSessionsCount = await prisma.session.count({
+        where: {
+          userId: req.user.id,
+          expiresAt: { gt: new Date() },
+        },
+      });
+
+      const lastSecurityEvent = await prisma.securityEvent.findFirst({
+        where: { userId: req.user.id },
+        orderBy: { timestamp: 'desc' },
+        select: {
+          eventType: true,
+          timestamp: true,
+        },
+      });
+
+      const user = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: {
+          twoFactorEnabled: true,
+          createdAt: true,
+        },
+      });
+
+      sendSuccess(res, {
+        twoFactorEnabled: user?.twoFactorEnabled ?? false,
+        accountCreatedAt: user?.createdAt,
+        activeSessionsCount,
+        lastSecurityEvent,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+}
+

@@ -1,0 +1,49 @@
+import dotenv from 'dotenv';
+import path from 'path';
+import { z } from 'zod';
+
+// Load environment configuration: prioritize .env.test during test runs
+if (process.env.NODE_ENV === 'test') {
+  dotenv.config({ path: path.resolve(process.cwd(), '.env.test') });
+} else {
+  dotenv.config();
+}
+
+const environmentSchema = z.object({
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  PORT: z.coerce.number().default(5000),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  FRONTEND_URL: z.string().default('http://localhost:5173'),
+  
+  // High-entropy cryptographic secrets
+  SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),
+  AUTH_PROTOCOL_SECRET: z.string().min(32, 'AUTH_PROTOCOL_SECRET must be at least 32 characters'),
+  TOTP_ENCRYPTION_KEY: z.string().min(32, 'TOTP_ENCRYPTION_KEY must be at least 32 characters'),
+
+  // Rate Limiting
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().default(900000), // 15 mins
+  RATE_LIMIT_MAX: z.coerce.number().default(100),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().default(10),
+
+  // API Config
+  API_PREFIX: z.string().default('/api'),
+  API_VERSION: z.string().default('v1'),
+});
+
+const validateEnvironment = () => {
+  const parsed = environmentSchema.safeParse(process.env);
+  if (!parsed.success) {
+    // Sanitize error format: ensure no secrets are printed in output
+    const issues = parsed.error.issues.map((issue) => ({
+      path: issue.path.join('.'),
+      message: issue.message,
+    }));
+    console.error('❌ Environment validation failed:', JSON.stringify(issues, null, 2));
+    throw new Error('Invalid environment configuration');
+  }
+  return parsed.data;
+};
+
+export const env = validateEnvironment();
+export type Environment = z.infer<typeof environmentSchema>;
+
