@@ -17,15 +17,57 @@ export class SecurityService {
         userAgent: true,
         ipAddress: true,
         expiresAt: true,
+        lastActiveAt: true,
         createdAt: true,
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { lastActiveAt: 'desc' },
     });
 
     return sessions.map((s) => ({
       ...s,
       isCurrent: s.id === currentSessionId,
     }));
+  }
+
+  /**
+   * Revokes all active sessions for the user except the current session.
+   */
+  public static async revokeAllOtherSessions(userId: string, currentSessionId?: string) {
+    const result = await prisma.session.deleteMany({
+      where: {
+        userId,
+        ...(currentSessionId ? { id: { not: currentSessionId } } : {}),
+      },
+    });
+
+    await prisma.securityEvent.create({
+      data: {
+        userId,
+        eventType: 'ALL_OTHER_SESSIONS_REVOKED',
+        metadata: JSON.stringify({ revokedCount: result.count }),
+      },
+    });
+
+    logger.security('All other sessions revoked', { userId, revokedCount: result.count });
+    return {
+      success: true,
+      revokedCount: result.count,
+      message: `Revoked ${result.count} other session(s)`,
+    };
+  }
+
+  /**
+   * Records a client-initiated vault lock event without storing any sensitive vault data.
+   */
+  public static async recordVaultLockedEvent(userId: string, reason: 'manual' | 'auto_lock' = 'manual') {
+    await prisma.securityEvent.create({
+      data: {
+        userId,
+        eventType: 'VAULT_LOCKED',
+        metadata: JSON.stringify({ reason }),
+      },
+    });
+    return { success: true };
   }
 
   /**

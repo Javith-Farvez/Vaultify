@@ -497,7 +497,7 @@ describe('Vaultify Phase 3 Backend Test Suite (All 20 Scenarios)', () => {
   let totpSecret: string;
   let recoveryCodes: string[];
 
-  it('21. 2FA Setup: returns base32 secret, otpAuthUrl, and 8 recovery codes', async () => {
+  it('21. 2FA Setup: returns base32 secret, otpAuthUrl, and 10 recovery codes', async () => {
     const res = await request(app)
       .post('/api/auth/2fa/setup')
       .set('Cookie', userACookie);
@@ -506,7 +506,8 @@ describe('Vaultify Phase 3 Backend Test Suite (All 20 Scenarios)', () => {
     expect(res.body.success).toBe(true);
     expect(res.body.data.secret).toBeDefined();
     expect(res.body.data.otpAuthUrl).toContain('otpauth://totp/Vaultify:');
-    expect(res.body.data.recoveryCodes).toHaveLength(8);
+    expect(res.body.data.qrCodeDataUrl).toContain('data:image/png;base64,');
+    expect(res.body.data.recoveryCodes).toHaveLength(10);
 
     totpSecret = res.body.data.secret;
     recoveryCodes = res.body.data.recoveryCodes;
@@ -557,7 +558,8 @@ describe('Vaultify Phase 3 Backend Test Suite (All 20 Scenarios)', () => {
       .update(chalRes.body.data.challenge)
       .digest('hex');
 
-    const validCode = TotpService.computeCode(totpSecret, Math.floor(Date.now() / 1000 / 30));
+    // Use next step (+1) within +/-1 window since test #22 just consumed current step (replay protection)
+    const validCode = TotpService.computeCode(totpSecret, Math.floor(Date.now() / 1000 / 30) + 1);
 
     const loginRes = await request(app)
       .post('/api/auth/login')
@@ -619,11 +621,10 @@ describe('Vaultify Phase 3 Backend Test Suite (All 20 Scenarios)', () => {
   });
 
   it('26. 2FA Disable: deactivates 2FA and restores single-factor authentication', async () => {
-    const validCode = TotpService.computeCode(totpSecret, Math.floor(Date.now() / 1000 / 30));
     const res = await request(app)
       .post('/api/auth/2fa/disable')
       .set('Cookie', userACookie)
-      .send({ code: validCode });
+      .send({ code: recoveryCodes[1] });
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);

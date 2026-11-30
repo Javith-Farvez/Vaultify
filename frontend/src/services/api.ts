@@ -82,20 +82,56 @@ export const api = {
 
     twoFactor: {
       setup: () =>
-        request<{ secret: string; otpAuthUrl: string; recoveryCodes: string[] }>('/auth/2fa/setup', {
+        request<{
+          secret: string;
+          otpAuthUrl: string;
+          qrCodeDataUrl?: string;
+          recoveryCodes: string[];
+        }>('/2fa/setup', {
           method: 'POST',
         }),
 
       enable: (code: string) =>
-        request<{ success: boolean; message: string }>('/auth/2fa/enable', {
+        request<{ success: boolean; message: string }>('/2fa/verify', {
           method: 'POST',
           body: JSON.stringify({ code }),
         }),
 
-      disable: (code: string) =>
-        request<{ success: boolean; message: string }>('/auth/2fa/disable', {
+      verify: (body: { twoFactorToken?: string; code: string }) =>
+        request<{
+          success?: boolean;
+          message?: string;
+          user?: User;
+          session?: { id: string; expiresAt: string };
+        }>('/2fa/verify', {
           method: 'POST',
-          body: JSON.stringify({ code }),
+          body: JSON.stringify(body),
+        }),
+
+      disable: (
+        input: string | { code?: string; challenge?: string; clientResponse?: string }
+      ) =>
+        request<{ success: boolean; message: string }>('/2fa/disable', {
+          method: 'POST',
+          body: JSON.stringify(typeof input === 'string' ? { code: input } : input),
+        }),
+
+      verifyRecovery: (body: { twoFactorToken?: string; recoveryCode: string }) =>
+        request<{
+          verified?: boolean;
+          user?: User;
+          session?: { id: string; expiresAt: string };
+        }>('/2fa/recovery/verify', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }),
+
+      regenerateRecovery: (
+        input: string | { code?: string; challenge?: string; clientResponse?: string }
+      ) =>
+        request<{ recoveryCodes: string[] }>('/2fa/recovery/regenerate', {
+          method: 'POST',
+          body: JSON.stringify(typeof input === 'string' ? { code: input } : input),
         }),
     },
   },
@@ -144,6 +180,17 @@ export const api = {
         method: 'DELETE',
       }),
 
+    revokeAllOtherSessions: () =>
+      request<{ success: boolean; revokedCount: number; message: string }>('/security/sessions', {
+        method: 'DELETE',
+      }),
+
     getEvents: () => request<SecurityEventItem[]>('/security/events'),
+
+    recordVaultLocked: (reason: 'manual' | 'auto_lock' = 'manual') =>
+      request<{ success: boolean }>('/security/events/vault-locked', {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }),
   },
 };

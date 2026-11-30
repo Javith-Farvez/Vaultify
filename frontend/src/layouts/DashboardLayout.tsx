@@ -22,10 +22,16 @@ import {
   Cloud,
   CloudOff,
   AlertTriangle,
+  Bell,
+  Clock,
+  CheckCheck,
 } from 'lucide-react';
 import { ToastContainer } from '../components/ui/Toast';
 import { useAuthStore } from '../store/useAuthStore';
 import { useVaultStore } from '../store/useVaultStore';
+import { useNotificationStore } from '../store/useNotificationStore';
+import { useAutoLock } from '../hooks/useAutoLock';
+import { analyzePasswordHealth } from '../lib/security/passwordHealth';
 
 interface NavItem {
   label: string;
@@ -48,10 +54,16 @@ const NAV_ITEMS: NavItem[] = [
 
 function SidebarNav({
   onClose,
-}: { onClose?: () => void }) {
+  formattedCountdown,
+  onLockNow,
+}: {
+  onClose?: () => void;
+  formattedCountdown: string;
+  onLockNow: () => void;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { isVaultUnlocked, lockVault, logout, user } = useAuthStore();
+  const { isVaultUnlocked, logout, user } = useAuthStore();
   const {
     syncStatus,
     vaultVersion,
@@ -185,14 +197,21 @@ function SidebarNav({
           </div>
         )}
 
-        {/* Lock/Unlock */}
+        {/* Lock/Unlock with Inactivity Countdown */}
         {isVaultUnlocked ? (
           <button
-            onClick={() => { lockVault(); onClose?.(); }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-brand-muted hover:bg-brand-card hover:text-brand-text transition-all"
+            onClick={() => { onLockNow(); onClose?.(); }}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-medium text-brand-muted hover:bg-brand-card hover:text-brand-text transition-all"
+            title="Lock vault immediately and clear in-memory data"
           >
-            <Unlock className="w-4 h-4 text-brand-accent" />
-            <span>Lock Vault</span>
+            <span className="flex items-center gap-3">
+              <Unlock className="w-4 h-4 text-brand-accent" />
+              <span>Lock Vault</span>
+            </span>
+            <span className="text-[11px] font-mono text-brand-muted flex items-center gap-1">
+              <Clock className="w-3 h-3" />
+              {formattedCountdown}
+            </span>
           </button>
         ) : (
           <Link
@@ -224,7 +243,50 @@ interface DashboardLayoutProps {
 
 export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const location = useLocation();
+  const { user, isVaultUnlocked } = useAuthStore();
+  const { items } = useVaultStore();
+  const { notifications, addNotification, markAsRead, markAllAsRead } = useNotificationStore();
+  const { formattedCountdown, lockNow } = useAutoLock();
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  // Emit non-secret security notifications when vault is unlocked or 2FA is off
+  useEffect(() => {
+    if (user && user.twoFactorEnabled === false) {
+      addNotification({
+        dedupeKey: '2fa-disabled',
+        type: 'two_factor_disabled',
+        title: 'Two-Factor Authentication Disabled',
+        message: 'Enable TOTP 2FA in Settings to protect your account against credential compromise.',
+        severity: 'warning',
+      });
+    }
+  }, [user, addNotification]);
+
+  useEffect(() => {
+    if (!isVaultUnlocked || items.length === 0) return;
+    const health = analyzePasswordHealth(items);
+    if (health.weakPasswords.length > 0) {
+      addNotification({
+        dedupeKey: `weak-${health.weakPasswords.length}`,
+        type: 'weak_password',
+        title: 'Weak Passwords Detected',
+        message: `${health.weakPasswords.length} vault entry(ies) have weak passwords. Review in Security Center.`,
+        severity: 'warning',
+      });
+    }
+    if (health.reusedGroups.length > 0) {
+      addNotification({
+        dedupeKey: `reused-${health.reusedGroups.length}`,
+        type: 'reused_password',
+        title: 'Reused Passwords Detected',
+        message: `${health.reusedGroups.length} password group(s) are shared across multiple accounts.`,
+        severity: 'critical',
+      });
+    }
+  }, [isVaultUnlocked, items, addNotification]);
 
   // Close mobile drawer on route change
   useEffect(() => {
@@ -235,7 +297,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
     <div className="min-h-screen flex bg-brand-bg text-brand-text">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex flex-col w-64 shrink-0 h-screen sticky top-0">
-        <SidebarNav />
+        <SidebarNav formattedCountdown={formattedCountdown} onLockNow={() => lockNow('manual')} />
       </aside>
 
       {/* Mobile Sidebar Drawer */}
@@ -260,7 +322,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
               transition={{ type: 'spring', stiffness: 300, damping: 30 }}
               className="fixed inset-y-0 left-0 z-50 w-72 lg:hidden"
             >
-              <SidebarNav onClose={() => setMobileOpen(false)} />
+              <SidebarNav
+                onClose={() => setMobileOpen(false)}
+                formattedCountdown={formattedCountdown}
+                onLockNow={() => lockNow('manual')}
+              />
             </motion.aside>
           </>
         )}
@@ -268,20 +334,101 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
 
       {/* Main Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Mobile Top Header */}
-        <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-14 border-b border-brand-border bg-brand-surface/80 backdrop-blur-md">
-          <button
-            onClick={() => setMobileOpen(true)}
-            className="p-2 rounded-lg text-brand-muted hover:text-brand-text transition-colors"
-            aria-label="Open menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <div className="flex items-center gap-2">
+        {/* Top Header */}
+        <header className="sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 h-14 border-b border-brand-border bg-brand-surface/80 backdrop-blur-md">
+          <div className="flex items-center gap-2 lg:hidden">
+            <button
+              onClick={() => setMobileOpen(true)}
+              className="p-2 rounded-lg text-brand-muted hover:text-brand-text transition-colors"
+              aria-label="Open menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
             <Shield className="w-4 h-4 text-brand-accent" />
             <span className="font-display font-bold text-brand-text text-sm">VAULTIFY</span>
           </div>
-          <div className="w-9" /> {/* spacer */}
+
+          <div className="hidden lg:flex items-center gap-2 text-xs text-brand-muted">
+            <Shield className="w-3.5 h-3.5 text-brand-accent" />
+            <span>Zero-Knowledge Session Active</span>
+          </div>
+
+          <div className="flex items-center gap-3 relative">
+            {isVaultUnlocked && (
+              <button
+                onClick={() => lockNow('manual')}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-card border border-brand-border text-xs text-brand-muted hover:border-brand-accent/40 hover:text-brand-text transition-colors"
+                title="Auto-lock countdown (click to lock now)"
+              >
+                <Clock className="w-3.5 h-3.5 text-brand-accent" />
+                <span className="font-mono">{formattedCountdown}</span>
+              </button>
+            )}
+
+            {/* Security Notifications Bell */}
+            <button
+              onClick={() => setNotifOpen((v) => !v)}
+              className="relative p-2 rounded-lg bg-brand-card border border-brand-border text-brand-muted hover:text-brand-text transition-colors"
+              aria-label="Security notifications"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-brand-accent text-brand-bg text-[10px] font-bold flex items-center justify-center">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            <AnimatePresence>
+              {notifOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  className="absolute right-0 top-11 w-80 bg-brand-card border border-brand-border rounded-2xl shadow-card-hover p-3 z-50"
+                >
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-brand-border">
+                    <span className="text-xs font-semibold text-brand-text">
+                      Security Notifications
+                    </span>
+                    {unreadCount > 0 && (
+                      <button
+                        onClick={markAllAsRead}
+                        className="text-[11px] text-brand-accent hover:underline flex items-center gap-1"
+                      >
+                        <CheckCheck className="w-3 h-3" /> Mark all read
+                      </button>
+                    )}
+                  </div>
+                  {notifications.length === 0 ? (
+                    <p className="text-xs text-brand-muted py-4 text-center">
+                      No security notifications.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                      {notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          onClick={() => markAsRead(n.id)}
+                          className={`w-full text-left p-2.5 rounded-xl border transition-colors ${
+                            n.read
+                              ? 'bg-brand-surface/50 border-brand-border opacity-70'
+                              : 'bg-brand-surface border-brand-accent/30'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-brand-text">{n.title}</span>
+                            {!n.read && <span className="w-2 h-2 rounded-full bg-brand-accent shrink-0" />}
+                          </div>
+                          <p className="text-[11px] text-brand-muted mt-0.5">{n.message}</p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </header>
 
         {/* Page Content */}

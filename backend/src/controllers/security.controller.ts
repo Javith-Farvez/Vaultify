@@ -38,6 +38,47 @@ export class SecurityController {
   }
 
   /**
+   * DELETE /api/security/sessions
+   * Revokes all other active sessions for the current user.
+   */
+  public static async revokeAllOtherSessions(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+      const result = await SecurityService.revokeAllOtherSessions(req.user.id, req.sessionId);
+      sendSuccess(res, result, 200, result.message);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/security/events/vault-locked
+   * Records a vault lock event.
+   */
+  public static async recordVaultLocked(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+      const reason = req.body?.reason === 'auto_lock' ? 'auto_lock' : 'manual';
+      const result = await SecurityService.recordVaultLockedEvent(req.user.id, reason);
+      sendSuccess(res, result, 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
    * GET /api/security/events
    * Returns security event audit logs for current user.
    */

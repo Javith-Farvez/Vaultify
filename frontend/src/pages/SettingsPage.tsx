@@ -17,22 +17,31 @@ import {
   Sun,
   Clock,
   EyeOff,
+  Download,
+  RefreshCw,
+  LogOut,
 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Loading } from '../components/ui/Loading';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
-import { ephemeralKeyManager } from '../lib/crypto';
+import { useNotificationStore } from '../store/useNotificationStore';
+import { useAutoLock, AUTO_LOCK_OPTIONS, AutoLockMinutes } from '../hooks/useAutoLock';
 import { SessionItem, SecurityEventItem } from '../types';
 import { toast } from '../store/useToastStore';
 
 type SettingsTab = 'profile' | 'security' | 'appearance' | 'privacy' | 'sessions' | 'events';
 
-const AUTOLOCK_OPTIONS = [1, 5, 10, 15, 30];
-
 export const SettingsPage: React.FC = () => {
-  const { user, initAuth } = useAuthStore();
+  const { user, initAuth, isVaultUnlocked } = useAuthStore();
+  const addNotification = useNotificationStore((s) => s.addNotification);
+  const {
+    timeoutMinutes: autoLockMinutes,
+    setTimeoutMinutes,
+    formattedCountdown,
+    lockNow,
+  } = useAutoLock();
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
 
   // Profile Form
@@ -45,21 +54,18 @@ export const SettingsPage: React.FC = () => {
   const [totpSetupData, setTotpSetupData] = useState<{
     secret: string;
     otpAuthUrl: string;
+    qrCodeDataUrl?: string;
     recoveryCodes: string[];
   } | null>(null);
   const [verifyCode, setVerifyCode] = useState('');
   const [disableCode, setDisableCode] = useState('');
+  const [regenCode, setRegenCode] = useState('');
+  const [regeneratedCodes, setRegeneratedCodes] = useState<string[] | null>(null);
   const [isVerifying2FA, setIsVerifying2FA] = useState(false);
   const [isDisabling2FA, setIsDisabling2FA] = useState(false);
+  const [isRegenerating, setIsRegenerating] = useState(false);
   const [hasCopiedSecret, setHasCopiedSecret] = useState(false);
   const [hasCopiedCodes, setHasCopiedCodes] = useState(false);
-
-  // Auto-Lock Timeout
-  const [autoLockMinutes, setAutoLockMinutes] = useState<number>(() => {
-    const saved = localStorage.getItem('vaultify_autolock_minutes');
-    const parsed = saved ? Number(saved) : 15;
-    return AUTOLOCK_OPTIONS.includes(parsed) ? parsed : 15;
-  });
 
   // Appearance
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -69,8 +75,10 @@ export const SettingsPage: React.FC = () => {
   // Sessions & Events
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [isLoadingSessions, setIsLoadingSessions] = useState(false);
+  const [isRevokingAll, setIsRevokingAll] = useState(false);
   const [events, setEvents] = useState<SecurityEventItem[]>([]);
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
+  const [eventFilter, setEventFilter] = useState<'all' | 'auth' | '2fa' | 'session' | 'vault'>('all');
 
   useEffect(() => {
     if (user?.name) setName(user.name);
@@ -87,11 +95,18 @@ export const SettingsPage: React.FC = () => {
     localStorage.setItem('vaultify_theme', theme);
   }, [theme]);
 
-  const handleAutoLockChange = (minutes: number) => {
-    setAutoLockMinutes(minutes);
-    localStorage.setItem('vaultify_autolock_minutes', String(minutes));
-    ephemeralKeyManager.setAutoLockMinutes(minutes);
-    toast.success('Auto-Lock Updated', `Vault will automatically lock after ${minutes} minute${minutes > 1 ? 's' : ''} of inactivity.`);
+  const handleAutoLockChange = (minutes: AutoLockMinutes) => {
+    setTimeoutMinutes(minutes);
+    addNotification({
+      type: 'security_settings_changed',
+      title: 'Auto-Lock Timeout Updated',
+      message: `Vault auto-lock timeout set to ${minutes} minute(s).`,
+      severity: 'info',
+    });
+    toast.success(
+      'Auto-Lock Updated',
+      `Vault will automatically lock after ${minutes} minute${minutes > 1 ? 's' : ''} of inactivity.`
+    );
   };
 
   const loadSessions = async () => {
@@ -187,13 +202,75 @@ export const SettingsPage: React.FC = () => {
       await api.auth.twoFactor.disable(disableCode.trim());
       setTwoFactorEnabled(false);
       setDisableCode('');
+      setRegeneratedCodes(null);
       await initAuth();
+      addNotification({
+        type: 'two_factor_disabled',
+        title: 'Two-Factor Authentication Disabled',
+        message: '2FA protection was disabled on your account.',
+        severity: 'warning',
+      });
       toast.success('2FA Disabled', 'Two-Factor Authentication has been turned off.');
     } catch (err: any) {
       toast.error('Deactivation Failed', err.message);
     } finally {
       setIsDisabling2FA(false);
     }
+  };
+
+  const handleRegenerateRecoveryCodes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!regenCode.trim()) return;
+    setIsRegenerating(true);
+    try {
+      const res = await api.auth.twoFactor.regenerateRecovery(regenCode.trim());
+      setRegeneratedCodes(res.data?.recoveryCodes || []);
+      setRegenCode('');
+      addNotification({
+        type: 'security_settings_changed',
+        title: 'Recovery Codes Regenerated',
+        message: '10 new single-use recovery codes were generated. Previous codes are invalidated.',
+        severity: 'info',
+      });
+      toast.success('Recovery Codes Regenerated', 'Save these 10 new single-use codes securely.');
+    } catch (err: any) {
+      toast.error('Regeneration Failed', err.message);
+    } finally {
+      setIsRegenerating(false);
+    }
+  };
+
+  const handleRevokeAllOther = async () => {
+    setIsRevokingAll(true);
+    try {
+      const res = await api.security.revokeAllOtherSessions();
+      setSessions((prev) => prev.filter((s) => s.isCurrent));
+      toast.success('Sessions Revoked', res.data?.message || 'All other sessions terminated.');
+    } catch (err: any) {
+      toast.error('Revocation Failed', err.message);
+    } finally {
+      setIsRevokingAll(false);
+    }
+  };
+
+  const downloadRecoveryCodes = (codes: string[]) => {
+    const content = [
+      'VAULTIFY — EMERGENCY RECOVERY CODES',
+      `Account: ${user?.email || 'Unknown'}`,
+      `Generated: ${new Date().toISOString()}`,
+      '',
+      'Each code can be used ONCE if you lose access to your authenticator app.',
+      'Note: Recovery codes restore account access, not a forgotten Master Password.',
+      '',
+      ...codes.map((c, idx) => `${idx + 1}. ${c}`),
+    ].join('\n');
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'vaultify-recovery-codes.txt';
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const copyToClipboard = (text: string, type: 'secret' | 'codes') => {
@@ -285,22 +362,37 @@ export const SettingsPage: React.FC = () => {
         <div className="space-y-6">
           {/* Auto-Lock Timeout Card */}
           <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-4">
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <h2 className="font-display font-semibold text-brand-text flex items-center gap-2">
                   <Clock className="w-4 h-4 text-brand-accent" />
                   Vault Auto-Lock Timeout
                 </h2>
                 <p className="text-xs text-brand-muted mt-0.5">
-                  Automatically scrub in-memory encryption keys after inactivity.
+                  Automatically clears decrypted vault data and key references after inactivity.
                 </p>
               </div>
-              <span className="px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-brand-accent/15 text-brand-accent border border-brand-accent/30">
-                {autoLockMinutes} min
-              </span>
+              <div className="flex items-center gap-2">
+                {isVaultUnlocked && (
+                  <span className="px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-brand-surface text-brand-muted border border-brand-border">
+                    Locks in {formattedCountdown}
+                  </span>
+                )}
+                {isVaultUnlocked && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => lockNow('manual')}
+                    leftIcon={<Lock className="w-3.5 h-3.5" />}
+                  >
+                    Lock Now
+                  </Button>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
-              {AUTOLOCK_OPTIONS.map((mins) => (
+              {AUTO_LOCK_OPTIONS.map((mins) => (
                 <button
                   key={mins}
                   type="button"
@@ -352,6 +444,74 @@ export const SettingsPage: React.FC = () => {
                   </p>
                 </div>
 
+                {/* Regenerate Recovery Codes */}
+                <form onSubmit={handleRegenerateRecoveryCodes} className="max-w-md space-y-3 pt-4 border-t border-brand-border">
+                  <h3 className="text-xs font-bold text-brand-text uppercase tracking-wider">
+                    Regenerate Recovery Codes
+                  </h3>
+                  <p className="text-xs text-brand-muted">
+                    Reauthenticate with a current 6-digit TOTP code to generate 10 new single-use recovery codes and invalidate all previous codes.
+                  </p>
+                  <Input
+                    label="Current 6-Digit TOTP Code"
+                    placeholder="e.g. 123456"
+                    value={regenCode}
+                    onChange={(e) => setRegenCode(e.target.value)}
+                    maxLength={6}
+                    required
+                  />
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="sm"
+                    isLoading={isRegenerating}
+                    disabled={regenCode.trim().length !== 6}
+                    leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                  >
+                    Regenerate 10 Recovery Codes
+                  </Button>
+                </form>
+
+                {regeneratedCodes && (
+                  <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-amber-300 uppercase">
+                        New Recovery Codes (Displayed Once)
+                      </span>
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => copyToClipboard(regeneratedCodes.join('\n'), 'codes')}
+                          leftIcon={<Copy className="w-3.5 h-3.5" />}
+                        >
+                          Copy
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => downloadRecoveryCodes(regeneratedCodes)}
+                          leftIcon={<Download className="w-3.5 h-3.5" />}
+                        >
+                          Download
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {regeneratedCodes.map((code, idx) => (
+                        <div
+                          key={idx}
+                          className="px-2 py-1.5 rounded-lg bg-brand-surface border border-brand-border font-mono text-[11px] text-center text-amber-300 select-all"
+                        >
+                          {code}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <form onSubmit={handleDisable2FA} className="max-w-md space-y-3 pt-4 border-t border-brand-border">
                   <h3 className="text-xs font-bold text-brand-text uppercase tracking-wider">
                     Disable Two-Factor Authentication
@@ -381,11 +541,20 @@ export const SettingsPage: React.FC = () => {
               <div className="space-y-6">
                 <div className="p-4 rounded-xl bg-brand-accent/10 border border-brand-accent/20 space-y-3">
                   <h3 className="text-xs font-bold text-brand-accent uppercase tracking-wider">
-                    Step 1: Add Secret to Your Authenticator App
+                    Step 1: Scan QR Code or Add Secret to Your Authenticator App
                   </h3>
                   <p className="text-xs text-brand-muted">
-                    Enter the key below manually into Google Authenticator, Authy, or your preferred authenticator app:
+                    Scan the QR code below with Google Authenticator, Microsoft Authenticator, or Authy, or enter the manual key:
                   </p>
+                  {totpSetupData.qrCodeDataUrl && (
+                    <div className="flex justify-center py-2">
+                      <img
+                        src={totpSetupData.qrCodeDataUrl}
+                        alt="TOTP QR Code"
+                        className="w-44 h-44 rounded-xl border border-brand-border bg-white p-2"
+                      />
+                    </div>
+                  )}
                   <div className="flex items-center gap-2">
                     <code className="px-3 py-2 rounded-lg bg-brand-surface border border-brand-border font-mono text-brand-accent text-sm tracking-wider flex-1 select-all break-all">
                       {totpSetupData.secret}
@@ -407,15 +576,26 @@ export const SettingsPage: React.FC = () => {
                     <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
                       <AlertTriangle className="w-4 h-4 text-amber-400" /> Step 2: Save Emergency Recovery Codes
                     </h3>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => copyToClipboard(totpSetupData.recoveryCodes.join('\n'), 'codes')}
-                      leftIcon={hasCopiedCodes ? <Check className="w-3.5 h-3.5 text-brand-accent" /> : <Copy className="w-3.5 h-3.5" />}
-                    >
-                      {hasCopiedCodes ? 'Copied Codes' : 'Copy All'}
-                    </Button>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => copyToClipboard(totpSetupData.recoveryCodes.join('\n'), 'codes')}
+                        leftIcon={hasCopiedCodes ? <Check className="w-3.5 h-3.5 text-brand-accent" /> : <Copy className="w-3.5 h-3.5" />}
+                      >
+                        {hasCopiedCodes ? 'Copied Codes' : 'Copy All'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => downloadRecoveryCodes(totpSetupData.recoveryCodes)}
+                        leftIcon={<Download className="w-3.5 h-3.5" />}
+                      >
+                        Download
+                      </Button>
+                    </div>
                   </div>
                   <p className="text-xs text-brand-muted">
                     If you lose access to your authenticator app, these single-use recovery codes are the only way to access your account:
@@ -568,11 +748,24 @@ export const SettingsPage: React.FC = () => {
       {/* Sessions Tab */}
       {activeTab === 'sessions' && (
         <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-4">
-          <div>
-            <h2 className="font-display font-semibold text-brand-text">Active Devices &amp; Sessions</h2>
-            <p className="text-xs text-brand-muted mt-0.5">
-              All active authenticated sessions across your devices. Tokens are hashed in the database.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display font-semibold text-brand-text">Active Devices &amp; Sessions</h2>
+              <p className="text-xs text-brand-muted mt-0.5">
+                All active authenticated sessions across your devices. Tokens are hashed in the database.
+              </p>
+            </div>
+            {sessions.some((s) => !s.isCurrent) && (
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleRevokeAllOther}
+                isLoading={isRevokingAll}
+                leftIcon={<LogOut className="w-3.5 h-3.5" />}
+              >
+                Revoke All Other Sessions
+              </Button>
+            )}
           </div>
           {isLoadingSessions ? (
             <Loading size="md" label="Loading active sessions..." />
@@ -597,8 +790,16 @@ export const SettingsPage: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-brand-muted font-mono flex items-center gap-3">
+                    <div className="text-[11px] text-brand-muted font-mono flex flex-wrap items-center gap-2">
                       <span>IP: {s.ipAddress || '127.0.0.1'}</span>
+                      <span>•</span>
+                      <span>Login: {new Date(s.createdAt).toLocaleDateString()}</span>
+                      {s.lastActiveAt && (
+                        <>
+                          <span>•</span>
+                          <span>Last active: {new Date(s.lastActiveAt).toLocaleTimeString()}</span>
+                        </>
+                      )}
                       <span>•</span>
                       <span>Expires: {new Date(s.expiresAt).toLocaleDateString()}</span>
                     </div>
@@ -623,11 +824,29 @@ export const SettingsPage: React.FC = () => {
       {/* Events Tab */}
       {activeTab === 'events' && (
         <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-4">
-          <div>
-            <h2 className="font-display font-semibold text-brand-text">Security Audit Log</h2>
-            <p className="text-xs text-brand-muted mt-0.5">
-              Cryptographically verified history of authentication attempts and vault modifications.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display font-semibold text-brand-text">Security Audit Log</h2>
+              <p className="text-xs text-brand-muted mt-0.5">
+                Cryptographically verified history of authentication attempts and vault modifications.
+              </p>
+            </div>
+            <div className="flex gap-1.5">
+              {(['all', 'auth', '2fa', 'session', 'vault'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setEventFilter(f)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium uppercase transition-colors ${
+                    eventFilter === f
+                      ? 'bg-brand-accent text-brand-bg'
+                      : 'bg-brand-surface text-brand-muted hover:text-brand-text'
+                  }`}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
           </div>
           {isLoadingEvents ? (
             <Loading size="md" label="Loading security audit records..." />
@@ -635,7 +854,17 @@ export const SettingsPage: React.FC = () => {
             <p className="text-xs text-brand-muted">No security events recorded.</p>
           ) : (
             <div className="space-y-2">
-              {events.map((ev, index) => (
+              {events
+                .filter((ev) => {
+                  if (eventFilter === 'all') return true;
+                  const t = ev.eventType.toUpperCase();
+                  if (eventFilter === 'auth') return t.startsWith('AUTH_') || t === 'USER_REGISTERED';
+                  if (eventFilter === '2fa') return t.includes('TWO_FACTOR') || t.includes('RECOVERY');
+                  if (eventFilter === 'session') return t.includes('SESSION');
+                  if (eventFilter === 'vault') return t.includes('VAULT');
+                  return true;
+                })
+                .map((ev, index) => (
                 <div
                   key={ev.id || index}
                   className="p-3 rounded-xl bg-brand-surface border border-brand-border flex items-center justify-between gap-4 text-xs"

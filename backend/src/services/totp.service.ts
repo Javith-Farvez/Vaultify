@@ -1,94 +1,108 @@
 import crypto from 'crypto';
+import { generateSecret, generateSync, generateURI } from 'otplib';
+import QRCode from 'qrcode';
 import prisma from '../config/database.js';
 import { env } from '../config/environment.js';
 import { UnauthorizedError, ValidationError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 
-// Base32 RFC 4648 alphabet
-const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-
-function base32Decode(base32: string): Buffer {
-  const clean = base32.toUpperCase().replace(/=+$/, '').replace(/\s+/g, '');
-  let bits = '';
-  for (let i = 0; i < clean.length; i++) {
-    const val = BASE32_ALPHABET.indexOf(clean.charAt(i));
-    if (val === -1) {
-      throw new Error('Invalid Base32 character in TOTP secret');
-    }
-    bits += val.toString(2).padStart(5, '0');
-  }
-  const bytes: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) {
-    bytes.push(parseInt(bits.substring(i, i + 8), 2));
-  }
-  return Buffer.from(bytes);
-}
-
-function base32Encode(buffer: Buffer): string {
-  let bits = '';
-  for (let i = 0; i < buffer.length; i++) {
-    bits += buffer[i].toString(2).padStart(8, '0');
-  }
-  let base32 = '';
-  for (let i = 0; i < bits.length; i += 5) {
-    const chunk = bits.substring(i, i + 5);
-    if (chunk.length < 5) {
-      base32 += BASE32_ALPHABET[parseInt(chunk.padEnd(5, '0'), 2)];
-    } else {
-      base32 += BASE32_ALPHABET[parseInt(chunk, 2)];
-    }
-  }
-  return base32;
+export interface ReauthInput {
+  code?: string;
+  challenge?: string;
+  clientResponse?: string;
 }
 
 export class TotpService {
   /**
-   * Generates a random 20-byte Base32 secret for TOTP (RFC 6238).
+   * Generates a cryptographically random 20-byte Base32 secret using otplib.
    */
   public static generateSecret(): string {
-    const randomBytes = crypto.randomBytes(20);
-    return base32Encode(randomBytes);
+    return generateSecret({ length: 20 });
   }
 
   /**
-   * Computes the 6-digit TOTP code for a secret at a given counter step.
+   * Computes the 6-digit TOTP code for a secret at a specific 30s counter step.
    */
   public static computeCode(secretBase32: string, counter: number): string {
-    const key = base32Decode(secretBase32);
-    const counterBuffer = Buffer.alloc(8);
-    counterBuffer.writeBigInt64BE(BigInt(counter), 0);
+    return generateSync({
+      secret: secretBase32,
+      epoch: counter * 30,
+      period: 30,
+      digits: 6,
+    });
+  }
 
-    const hmac = crypto.createHmac('sha1', key).update(counterBuffer).digest();
-    const offset = hmac[hmac.length - 1] & 0x0f;
-    const binary =
-      ((hmac[offset] & 0x7f) << 24) |
-      ((hmac[offset + 1] & 0xff) << 16) |
-      ((hmac[offset + 2] & 0xff) << 8) |
-      (hmac[offset + 3] & 0xff);
+  /**
+   * Verifies a 6-digit TOTP code against a secret with +/- 1 step drift tolerance.
+   * Returns the matching counter step if valid, or null if invalid.
+   */
+  public static verifyCodeWithStep(secretBase32: string, code: string): number | null {
+    if (!code || !/^\d{6}$/.test(code)) return null;
+    const currentCounter = Math.floor(Date.now() / 1000 / 30);
 
-    const code = (binary % 1000000).toString().padStart(6, '0');
-    return code;
+    for (const delta of [0, -1, 1]) {
+      const step = currentCounter + delta;
+      const expected = this.computeCode(secretBase32, step);
+      const expectedBuf = Buffer.from(expected, 'utf8');
+      const actualBuf = Buffer.from(code, 'utf8');
+      if (
+        expectedBuf.length === actualBuf.length &&
+        crypto.timingSafeEqual(expectedBuf, actualBuf)
+      ) {
+        return step;
+      }
+    }
+    return null;
   }
 
   /**
    * Verifies a 6-digit TOTP code against a secret with +/- 1 step drift tolerance.
    */
   public static verifyCode(secretBase32: string, code: string): boolean {
-    if (!code || code.length !== 6) return false;
-    const currentCounter = Math.floor(Date.now() / 1000 / 30);
-
-    // Check steps: current, previous, and next (to tolerate client/server clock skew)
-    for (const step of [currentCounter, currentCounter - 1, currentCounter + 1]) {
-      const expected = this.computeCode(secretBase32, step);
-      if (crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(code))) {
-        return true;
-      }
-    }
-    return false;
+    return this.verifyCodeWithStep(secretBase32, code) !== null;
   }
 
   /**
-   * Encrypts the raw TOTP secret using the server's TOTP_ENCRYPTION_KEY.
+   * Verifies a user's TOTP code with OTP replay protection (rejects reuse of the same or older step).
+   */
+  public static async verifyUserTotp(
+    userId: string,
+    code: string,
+    options: { enforceReplayProtection?: boolean } = { enforceReplayProtection: true }
+  ): Promise<boolean> {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user || !user.encryptedTotpSecret) return false;
+
+    const secret = this.decryptTotpSecret(user.encryptedTotpSecret);
+    const matchedStep = this.verifyCodeWithStep(secret, code.trim());
+    if (matchedStep === null) return false;
+
+    if (
+      options.enforceReplayProtection !== false &&
+      user.lastTotpStep !== null &&
+      matchedStep <= user.lastTotpStep
+    ) {
+      await prisma.securityEvent.create({
+        data: {
+          userId,
+          eventType: 'TWO_FACTOR_REPLAY_BLOCKED',
+          metadata: JSON.stringify({ step: matchedStep }),
+        },
+      });
+      logger.security('Blocked TOTP replay attempt', { userId });
+      return false;
+    }
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { lastTotpStep: matchedStep },
+    });
+
+    return true;
+  }
+
+  /**
+   * Encrypts the raw TOTP secret using the server's TOTP_ENCRYPTION_KEY (AES-256-GCM).
    */
   public static encryptTotpSecret(secret: string): string {
     const iv = crypto.randomBytes(12);
@@ -118,8 +132,123 @@ export class TotpService {
   }
 
   /**
+   * Generates 10 cryptographically random recovery codes and stores only SHA-256 hashes.
+   */
+  private static async createRecoveryCodesForUser(userId: string): Promise<string[]> {
+    const rawRecoveryCodes: string[] = [];
+    const recoveryCodeHashes: { userId: string; codeHash: string }[] = [];
+
+    for (let i = 0; i < 10; i++) {
+      const code = `${crypto.randomBytes(4).toString('hex')}-${crypto.randomBytes(4).toString('hex')}`.toUpperCase();
+      rawRecoveryCodes.push(code);
+      const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+      recoveryCodeHashes.push({ userId, codeHash });
+    }
+
+    await prisma.recoveryCode.deleteMany({ where: { userId } });
+    await prisma.recoveryCode.createMany({ data: recoveryCodeHashes });
+
+    return rawRecoveryCodes;
+  }
+
+  /**
+   * Decrypts the user's stored auth verifier (matching AuthService AES-256-GCM envelope).
+   */
+  private static decryptVerifier(envelope: string): string {
+    const parts = envelope.split(':');
+    if (parts.length !== 3) throw new Error('Invalid verifier envelope');
+    const [ivHex, tagHex, cipherHex] = parts;
+    const iv = Buffer.from(ivHex, 'hex');
+    const tag = Buffer.from(tagHex, 'hex');
+    const key = crypto.createHash('sha256').update(env.AUTH_PROTOCOL_SECRET).digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    let decrypted = decipher.update(cipherHex, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return decrypted;
+  }
+
+  /**
+   * Verifies reauthentication via TOTP code, unused recovery code, or ZK challenge-response.
+   */
+  private static async verifyReauthentication(userId: string, reauth: ReauthInput): Promise<boolean> {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) return false;
+
+    if (reauth.challenge && reauth.clientResponse) {
+      const activeChallenge = await prisma.authChallenge.findUnique({
+        where: { challenge: reauth.challenge },
+      });
+      if (
+        !activeChallenge ||
+        activeChallenge.userId !== user.id ||
+        activeChallenge.usedAt !== null ||
+        new Date() > activeChallenge.expiresAt
+      ) {
+        return false;
+      }
+      await prisma.authChallenge.update({
+        where: { id: activeChallenge.id },
+        data: { usedAt: new Date() },
+      });
+
+      const rawVerifier = this.decryptVerifier(user.authVerifier);
+      const expected = crypto
+        .createHmac('sha256', rawVerifier)
+        .update(reauth.challenge)
+        .digest('hex');
+      const actualBuf = Buffer.from(reauth.clientResponse, 'utf8');
+      const expectedBuf = Buffer.from(expected, 'utf8');
+      if (actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+        return true;
+      }
+    }
+
+    if (reauth.code) {
+      const trimmed = reauth.code.trim();
+      if (/^\d{6}$/.test(trimmed)) {
+        const ok = await this.verifyUserTotp(userId, trimmed);
+        if (ok) return true;
+      }
+      const recOk = await this.consumeRecoveryCode(userId, trimmed);
+      if (recOk) return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Verifies and consumes a single-use recovery code.
+   */
+  public static async consumeRecoveryCode(userId: string, rawCode: string): Promise<boolean> {
+    if (!rawCode) return false;
+    const normalized = rawCode.trim().toUpperCase();
+    const codeHash = crypto.createHash('sha256').update(normalized).digest('hex');
+
+    const rec = await prisma.recoveryCode.findFirst({
+      where: { userId, codeHash, usedAt: null },
+    });
+    if (!rec) return false;
+
+    await prisma.recoveryCode.update({
+      where: { id: rec.id },
+      data: { usedAt: new Date() },
+    });
+
+    await prisma.securityEvent.create({
+      data: {
+        userId,
+        eventType: 'RECOVERY_CODE_USED',
+      },
+    });
+
+    logger.security('Recovery code consumed', { userId });
+    return true;
+  }
+
+  /**
    * Initiates TOTP 2FA setup for the authenticated user.
-   * Generates secret, otpauth:// URI, and 8 single-use recovery codes.
+   * Generates secret, otpauth:// URI, QR code Data URL, and 10 single-use recovery codes.
    */
   public static async setup2FA(userId: string) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -128,33 +257,36 @@ export class TotpService {
     const secret = this.generateSecret();
     const encryptedSecret = this.encryptTotpSecret(secret);
 
-    // Generate 8 high-entropy alphanumeric recovery codes
-    const rawRecoveryCodes: string[] = [];
-    const recoveryCodeHashes: { userId: string; codeHash: string }[] = [];
-
-    for (let i = 0; i < 8; i++) {
-      const code = `${crypto.randomBytes(4).toString('hex')}-${crypto.randomBytes(4).toString('hex')}`.toUpperCase();
-      rawRecoveryCodes.push(code);
-      const codeHash = crypto.createHash('sha256').update(code).digest('hex');
-      recoveryCodeHashes.push({ userId, codeHash });
-    }
-
-    // Temporarily save encrypted secret (pending verification)
     await prisma.user.update({
       where: { id: userId },
-      data: { encryptedTotpSecret: encryptedSecret },
+      data: {
+        encryptedTotpSecret: encryptedSecret,
+        lastTotpStep: null,
+      },
     });
 
-    // Replace recovery codes
-    await prisma.recoveryCode.deleteMany({ where: { userId } });
-    await prisma.recoveryCode.createMany({ data: recoveryCodeHashes });
-
-    const otpAuthUrl = `otpauth://totp/Vaultify:${encodeURIComponent(user.email)}?secret=${secret}&issuer=Vaultify`;
+    const recoveryCodes = await this.createRecoveryCodesForUser(userId);
+    const otpAuthUrl = generateURI({
+      issuer: 'Vaultify',
+      label: user.email,
+      secret,
+      period: 30,
+      digits: 6,
+    });
+    const qrCodeDataUrl = await QRCode.toDataURL(otpAuthUrl, {
+      width: 220,
+      margin: 2,
+      color: {
+        dark: '#101713',
+        light: '#F5F7F5',
+      },
+    });
 
     return {
       secret,
       otpAuthUrl,
-      recoveryCodes: rawRecoveryCodes,
+      qrCodeDataUrl,
+      recoveryCodes,
     };
   }
 
@@ -167,9 +299,7 @@ export class TotpService {
       throw new ValidationError('2FA setup was not initiated');
     }
 
-    const secret = this.decryptTotpSecret(user.encryptedTotpSecret);
-    const isValid = this.verifyCode(secret, code);
-
+    const isValid = await this.verifyUserTotp(userId, code, { enforceReplayProtection: true });
     if (!isValid) {
       throw new ValidationError('Invalid 6-digit verification code. Please check your authenticator app.');
     }
@@ -191,39 +321,18 @@ export class TotpService {
   }
 
   /**
-   * Disables 2FA after verifying a code or recovery code.
+   * Disables 2FA after reauthentication (TOTP code, recovery code, or ZK challenge-response).
    */
-  public static async disable2FA(userId: string, codeOrRecoveryCode: string) {
+  public static async disable2FA(userId: string, reauth: ReauthInput | string) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user || !user.twoFactorEnabled || !user.encryptedTotpSecret) {
       throw new ValidationError('Two-Factor Authentication is not enabled');
     }
 
-    let verified = false;
-
-    // 1. Try TOTP code
-    if (codeOrRecoveryCode.length === 6) {
-      const secret = this.decryptTotpSecret(user.encryptedTotpSecret);
-      verified = this.verifyCode(secret, codeOrRecoveryCode);
-    }
-
-    // 2. Try recovery code
+    const input: ReauthInput = typeof reauth === 'string' ? { code: reauth } : reauth;
+    const verified = await this.verifyReauthentication(userId, input);
     if (!verified) {
-      const codeHash = crypto.createHash('sha256').update(codeOrRecoveryCode.trim().toUpperCase()).digest('hex');
-      const rec = await prisma.recoveryCode.findFirst({
-        where: { userId, codeHash, usedAt: null },
-      });
-      if (rec) {
-        verified = true;
-        await prisma.recoveryCode.update({
-          where: { id: rec.id },
-          data: { usedAt: new Date() },
-        });
-      }
-    }
-
-    if (!verified) {
-      throw new UnauthorizedError('Invalid TOTP verification or recovery code');
+      throw new UnauthorizedError('Reauthentication required: invalid verification or recovery code');
     }
 
     await prisma.user.update({
@@ -231,6 +340,7 @@ export class TotpService {
       data: {
         twoFactorEnabled: false,
         encryptedTotpSecret: null,
+        lastTotpStep: null,
       },
     });
 
@@ -246,5 +356,32 @@ export class TotpService {
     logger.security('Two-factor authentication disabled', { userId });
     return { success: true, message: 'Two-Factor Authentication has been disabled' };
   }
-}
 
+  /**
+   * Regenerates 10 new single-use recovery codes after reauthentication,
+   * invalidating all previously generated codes.
+   */
+  public static async regenerateRecoveryCodes(userId: string, reauth: ReauthInput) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user || !user.twoFactorEnabled) {
+      throw new ValidationError('Two-Factor Authentication must be enabled to regenerate recovery codes');
+    }
+
+    const verified = await this.verifyReauthentication(userId, reauth);
+    if (!verified) {
+      throw new UnauthorizedError('Reauthentication failed');
+    }
+
+    const recoveryCodes = await this.createRecoveryCodesForUser(userId);
+
+    await prisma.securityEvent.create({
+      data: {
+        userId,
+        eventType: 'RECOVERY_CODES_REGENERATED',
+      },
+    });
+
+    logger.security('Recovery codes regenerated', { userId });
+    return { recoveryCodes };
+  }
+}

@@ -4,6 +4,7 @@ import authRoutes from './auth.routes.js';
 import vaultRoutes from './vault.routes.js';
 import userRoutes from './user.routes.js';
 import securityRoutes from './security.routes.js';
+import totpRoutes from './totp.routes.js';
 import { NotFoundError } from '../utils/errors.js';
 
 const router = Router();
@@ -22,6 +23,9 @@ router.use('/user', userRoutes);
 
 // 5. Security & Session Auditing: /api/security/*
 router.use('/security', securityRoutes);
+
+// 6. Two-Factor Authentication & Recovery Codes: /api/2fa/*
+router.use('/2fa', totpRoutes);
 
 // 404 handler for undefined endpoints under /api/*
 router.use('*', (req, _res, next) => {

@@ -10,26 +10,35 @@ import {
   Clock,
   Trash2,
   Activity,
+  ShieldCheck,
+  Info,
+  LogOut,
 } from 'lucide-react';
 import { useVaultStore } from '../store/useVaultStore';
-import { auditVaultHealth, checkPwnedPasswordKAnonymity } from '../lib/crypto/auditor';
+import { useAuthStore } from '../store/useAuthStore';
+import { useNotificationStore } from '../store/useNotificationStore';
+import { analyzePasswordHealth } from '../lib/security/passwordHealth';
+import { checkVaultBreaches, VaultBreachSummary } from '../lib/security/breachMonitor';
+import { calculateSecurityScore } from '../lib/security/securityScore';
 import { api } from '../services/api';
 import { SessionItem, SecurityEventItem } from '../types';
 import { toast } from '../store/useToastStore';
 
-// Security Score Ring
 const ScoreRing: React.FC<{ score: number }> = ({ score }) => {
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (score / 100) * circumference;
-  const color = score >= 80 ? '#43D17D' : score >= 60 ? '#f59e0b' : '#ef4444';
+  const color =
+    score >= 85 ? '#43D17D' : score >= 70 ? '#A5E6BD' : score >= 45 ? '#f59e0b' : '#ef4444';
 
   return (
     <div className="relative w-32 h-32 mx-auto">
       <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
         <circle cx="50" cy="50" r={radius} fill="none" stroke="#2B3A30" strokeWidth="8" />
         <motion.circle
-          cx="50" cy="50" r={radius}
+          cx="50"
+          cy="50"
+          r={radius}
           fill="none"
           stroke={color}
           strokeWidth="8"
@@ -37,11 +46,13 @@ const ScoreRing: React.FC<{ score: number }> = ({ score }) => {
           strokeDasharray={circumference}
           initial={{ strokeDashoffset: circumference }}
           animate={{ strokeDashoffset: offset }}
-          transition={{ duration: 1, ease: 'easeOut' }}
+          transition={{ duration: 0.9, ease: 'easeOut' }}
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-2xl font-display font-bold" style={{ color }}>{score}</span>
+        <span className="text-2xl font-display font-bold" style={{ color }}>
+          {score}
+        </span>
         <span className="text-[11px] text-brand-muted">/ 100</span>
       </div>
     </div>
@@ -50,16 +61,27 @@ const ScoreRing: React.FC<{ score: number }> = ({ score }) => {
 
 export const SecurityCenterPage: React.FC = () => {
   const { items } = useVaultStore();
-  const [breachCheckingId, setBreachCheckingId] = useState<string | null>(null);
-  const [breachResults, setBreachResults] = useState<Record<string, number>>({});
+  const { user } = useAuthStore();
+  const addNotification = useNotificationStore((s) => s.addNotification);
+
+  const [breachSummary, setBreachSummary] = useState<VaultBreachSummary | null>(null);
+  const [isScanningBreaches, setIsScanningBreaches] = useState(false);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [events, setEvents] = useState<SecurityEventItem[]>([]);
+  const [eventFilter, setEventFilter] = useState<'all' | 'auth' | '2fa' | 'session' | 'vault'>('all');
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
+  const [revokingAll, setRevokingAll] = useState(false);
 
-  const report = useMemo(() => auditVaultHealth(items), [items]);
-
-  const securityScore = report.overallScore;
+  const health = useMemo(() => analyzePasswordHealth(items), [items]);
+  const scoreResult = useMemo(
+    () =>
+      calculateSecurityScore(health, {
+        exposedCount: breachSummary?.exposedCount ?? 0,
+        twoFactorEnabled: user?.twoFactorEnabled,
+      }),
+    [health, breachSummary, user?.twoFactorEnabled]
+  );
 
   useEffect(() => {
     const load = async () => {
@@ -80,21 +102,35 @@ export const SecurityCenterPage: React.FC = () => {
     load();
   }, []);
 
-  const handleBreachCheck = async (itemId: string, password?: string) => {
-    if (!password) return;
-    setBreachCheckingId(itemId);
+  const handleRunBreachScan = async () => {
+    setIsScanningBreaches(true);
     try {
-      const count = await checkPwnedPasswordKAnonymity(password);
-      setBreachResults((prev) => ({ ...prev, [itemId]: count }));
-      if (count > 0) {
-        toast.error('Breach Detected', `Appeared in ${count.toLocaleString()} breaches. Change immediately.`);
+      const summary = await checkVaultBreaches(items);
+      setBreachSummary(summary);
+      if (summary.exposedCount > 0) {
+        addNotification({
+          dedupeKey: `exposed-${summary.exposedCount}`,
+          type: 'exposed_password',
+          title: 'Exposed Passwords Found',
+          message: `${summary.exposedCount} password(s) appeared in public breach datasets. Rotate them immediately.`,
+          severity: 'critical',
+        });
+        toast.error(
+          'Exposed Passwords Found',
+          `${summary.exposedCount} password(s) matched known breach hashes.`
+        );
+      } else if (summary.errorCount > 0) {
+        toast.warning(
+          'Partial Breach Scan',
+          `Breach lookup failed for ${summary.errorCount} item(s) due to service unavailability.`
+        );
       } else {
-        toast.success('No Breach', 'Password not found in known breaches.');
+        toast.success('Breach Scan Complete', 'All checked passwords are clean.');
       }
     } catch (err: any) {
-      toast.error('Check Failed', err.message);
+      toast.error('Breach Scan Failed', err.message);
     } finally {
-      setBreachCheckingId(null);
+      setIsScanningBreaches(false);
     }
   };
 
@@ -111,40 +147,90 @@ export const SecurityCenterPage: React.FC = () => {
     }
   };
 
-  const weakItems = report.weakItems;
-  const reusedGroups = report.reusedGroups;
-  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  const handleRevokeAllOther = async () => {
+    setRevokingAll(true);
+    try {
+      const res = await api.security.revokeAllOtherSessions();
+      setSessions((prev) => prev.filter((s) => s.isCurrent));
+      toast.success('Sessions Revoked', res.data?.message || 'All other sessions revoked.');
+    } catch (err: any) {
+      toast.error('Revoke Failed', err.message);
+    } finally {
+      setRevokingAll(false);
+    }
+  };
+
+  const filteredEvents = useMemo(() => {
+    if (eventFilter === 'all') return events;
+    return events.filter((e) => {
+      const t = e.eventType.toUpperCase();
+      if (eventFilter === 'auth') return t.startsWith('AUTH_') || t === 'USER_REGISTERED';
+      if (eventFilter === '2fa') return t.includes('TWO_FACTOR') || t.includes('RECOVERY');
+      if (eventFilter === 'session') return t.includes('SESSION');
+      if (eventFilter === 'vault') return t.includes('VAULT');
+      return true;
+    });
+  }, [events, eventFilter]);
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
-      {/* Header */}
-      <div>
-        <h1 className="text-xl font-display font-bold text-brand-text">Security Center</h1>
-        <p className="text-sm text-brand-muted mt-0.5">Monitor and improve your vault&apos;s security posture.</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-display font-bold text-brand-text flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-brand-accent" />
+            Security Center
+          </h1>
+          <p className="text-sm text-brand-muted mt-0.5">
+            Local password health, k-Anonymity breach monitoring, active sessions, and audit logs.
+          </p>
+        </div>
+        <button
+          onClick={handleRunBreachScan}
+          disabled={isScanningBreaches || health.totalLogins === 0}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-accent text-brand-bg font-semibold text-sm hover:bg-brand-accentLight disabled:opacity-50 transition-colors shadow-glow-brand shrink-0"
+        >
+          <RefreshCw className={`w-4 h-4 ${isScanningBreaches ? 'animate-spin' : ''}`} />
+          {isScanningBreaches ? 'Scanning…' : 'Scan for Breaches'}
+        </button>
       </div>
 
-      {/* Score + summary cards */}
+      {/* Score + Summary Cards */}
       <div className="grid sm:grid-cols-3 gap-4">
-        {/* Score ring */}
-        <div className="sm:col-span-1 p-6 rounded-2xl bg-brand-card border border-brand-border flex flex-col items-center gap-4">
-          <ScoreRing score={securityScore} />
+        <div className="sm:col-span-1 p-6 rounded-2xl bg-brand-card border border-brand-border flex flex-col items-center gap-3">
+          <ScoreRing score={scoreResult.score} />
           <div className="text-center">
-            <div className="text-sm font-semibold text-brand-text">
-              {securityScore >= 80 ? 'Excellent' : securityScore >= 60 ? 'Needs Attention' : 'At Risk'}
-            </div>
-            <div className="text-xs text-brand-muted mt-0.5">Security Score</div>
+            <div className="text-sm font-semibold text-brand-text">{scoreResult.grade}</div>
+            <div className="text-xs text-brand-muted mt-0.5">Vault Security Score</div>
           </div>
+          <p className="text-[11px] text-brand-muted text-center leading-relaxed">
+            {scoreResult.disclaimer}
+          </p>
         </div>
 
-        {/* Issue counts */}
         <div className="sm:col-span-2 grid grid-cols-2 gap-3">
           {[
-            { label: 'Weak Passwords', value: report.weakCount, color: report.weakCount > 0 ? 'text-brand-warning' : 'text-brand-accent' },
-            { label: 'Reused Passwords', value: report.reusedCount, color: report.reusedCount > 0 ? 'text-red-400' : 'text-brand-accent' },
-            { label: 'Total Items', value: items.length, color: 'text-brand-accent' },
-            { label: 'Login Credentials', value: report.totalCredentials, color: 'text-brand-accent' },
+            {
+              label: 'Weak Passwords',
+              value: health.weakPasswords.length,
+              color: health.weakPasswords.length > 0 ? 'text-brand-warning' : 'text-brand-accent',
+            },
+            {
+              label: 'Reused Groups',
+              value: health.reusedGroups.length,
+              color: health.reusedGroups.length > 0 ? 'text-red-400' : 'text-brand-accent',
+            },
+            {
+              label: 'Old Passwords (90d+)',
+              value: health.oldPasswords.length,
+              color: health.oldPasswords.length > 0 ? 'text-amber-400' : 'text-brand-accent',
+            },
+            {
+              label: 'Missing URLs',
+              value: health.missingWebsiteUrls.length,
+              color: health.missingWebsiteUrls.length > 0 ? 'text-brand-muted' : 'text-brand-accent',
+            },
           ].map(({ label, value, color }) => (
-            <div key={label} className="p-4 rounded-xl bg-brand-surface border border-brand-border">
+            <div key={label} className="p-4 rounded-xl bg-brand-card border border-brand-border">
               <div className={`text-2xl font-display font-bold ${color}`}>{value}</div>
               <div className="text-xs text-brand-muted mt-0.5">{label}</div>
             </div>
@@ -152,90 +238,130 @@ export const SecurityCenterPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Weak Passwords */}
-      {weakItems.length > 0 && (
-        <div className="p-5 rounded-2xl bg-brand-card border border-brand-warning/30">
-          <div className="flex items-center gap-2 mb-4">
+      {/* Explainable Score Factors */}
+      <div className="p-5 rounded-2xl bg-brand-card border border-brand-border space-y-3">
+        <h2 className="text-sm font-semibold text-brand-text">Score Breakdown</h2>
+        <div className="grid sm:grid-cols-2 gap-2.5">
+          {scoreResult.factors.map((f) => (
+            <div
+              key={f.id}
+              className="p-3 rounded-xl bg-brand-surface border border-brand-border flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-brand-text">{f.label}</div>
+                <div className="text-[11px] text-brand-muted truncate">{f.detail}</div>
+              </div>
+              <span
+                className={`text-xs font-mono font-bold shrink-0 ${
+                  f.impact < 0 ? 'text-amber-400' : 'text-brand-accent'
+                }`}
+              >
+                {f.impact === 0 ? '✓' : f.impact}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Breach Monitoring Summary */}
+      <div className="p-5 rounded-2xl bg-brand-card border border-brand-border space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-brand-text flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-brand-accent" />
+            k-Anonymity Breach Monitoring
+          </h2>
+          {breachSummary && (
+            <span className="text-[11px] text-brand-muted">
+              Last checked: {new Date(breachSummary.lastCheckedAt).toLocaleTimeString()}
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-brand-muted flex items-start gap-2">
+          <Info className="w-3.5 h-3.5 text-brand-accent shrink-0 mt-0.5" />
+          Only the first 5 characters of a local SHA-1 hash are sent to Have I Been Pwned. Your plaintext passwords and email addresses are never transmitted.
+        </p>
+        {breachSummary && (
+          <div className="grid grid-cols-3 gap-3 pt-1">
+            <div className="p-3 rounded-xl bg-brand-surface border border-brand-border">
+              <div className="text-lg font-bold text-red-400">{breachSummary.exposedCount}</div>
+              <div className="text-[11px] text-brand-muted">Exposed Passwords</div>
+            </div>
+            <div className="p-3 rounded-xl bg-brand-surface border border-brand-border">
+              <div className="text-lg font-bold text-brand-accent">{breachSummary.safeCount}</div>
+              <div className="text-[11px] text-brand-muted">Safe Passwords</div>
+            </div>
+            <div className="p-3 rounded-xl bg-brand-surface border border-brand-border">
+              <div className="text-lg font-bold text-brand-muted">{breachSummary.errorCount}</div>
+              <div className="text-[11px] text-brand-muted">Lookup Errors</div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Recommendations */}
+      {health.recommendations.length > 0 ? (
+        <div className="p-5 rounded-2xl bg-brand-card border border-brand-warning/30 space-y-3">
+          <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-brand-warning" />
-            <h3 className="font-semibold text-brand-text text-sm">Weak Passwords ({weakItems.length})</h3>
+            <h3 className="font-semibold text-brand-text text-sm">
+              Security Recommendations ({health.recommendations.length})
+            </h3>
           </div>
-          <div className="space-y-2">
-            {weakItems.slice(0, 5).map((weak) => {
-              const fullItem = itemById.get(weak.id);
-              return (
-                <div key={weak.id} className="flex items-center justify-between p-3 rounded-xl bg-brand-surface">
-                  <div>
-                    <div className="text-sm font-medium text-brand-text">{weak.title}</div>
-                    <div className="text-xs text-brand-muted">
-                      {fullItem?.username || weak.label} · Score {weak.score}/100
-                    </div>
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            {health.recommendations.slice(0, 12).map((rec) => (
+              <div
+                key={rec.id}
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-brand-surface"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-brand-text truncate">
+                    {rec.itemTitle} — <span className="text-brand-warning">{rec.issue}</span>
                   </div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => handleBreachCheck(weak.id, fullItem?.password)}
-                      disabled={breachCheckingId === weak.id || !fullItem?.password}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-brand-accent/15 text-brand-accent border border-brand-accent/30 hover:bg-brand-accent/25 transition-colors disabled:opacity-50"
-                    >
-                      {breachCheckingId === weak.id ? (
-                        <span className="flex items-center gap-1"><RefreshCw className="w-3 h-3 animate-spin" /> Checking…</span>
-                      ) : breachResults[weak.id] != null ? (
-                        breachResults[weak.id] > 0 ? `Breached (${breachResults[weak.id].toLocaleString()})` : 'Clean'
-                      ) : 'Check Breach'}
-                    </button>
-                    <Link
-                      to="/passwords"
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-brand-surface border border-brand-border text-brand-muted hover:border-brand-accent/40 hover:text-brand-accent transition-colors"
-                    >
-                      Fix
-                    </Link>
-                  </div>
+                  <div className="text-[11px] text-brand-muted mt-0.5">{rec.recommendation}</div>
                 </div>
-              );
-            })}
-            {weakItems.length > 5 && (
-              <p className="text-xs text-brand-muted text-center pt-1">+{weakItems.length - 5} more weak passwords</p>
-            )}
+                <Link
+                  to="/passwords"
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-brand-card border border-brand-border text-brand-muted hover:border-brand-accent/40 hover:text-brand-accent transition-colors shrink-0"
+                >
+                  Fix
+                </Link>
+              </div>
+            ))}
           </div>
         </div>
-      )}
-
-      {/* Reused Passwords */}
-      {reusedGroups.length > 0 && (
-        <div className="p-5 rounded-2xl bg-brand-card border border-red-500/30">
-          <div className="flex items-center gap-2 mb-4">
-            <ShieldAlert className="w-4 h-4 text-red-400" />
-            <h3 className="font-semibold text-brand-text text-sm">Reused Passwords ({reusedGroups.length} groups)</h3>
+      ) : (
+        items.length > 0 && (
+          <div className="p-6 rounded-2xl bg-brand-accent/10 border border-brand-accent/30 flex items-center gap-4">
+            <div className="p-3 rounded-xl bg-brand-accent/20">
+              <CheckCircle className="w-6 h-6 text-brand-accent" />
+            </div>
+            <div>
+              <div className="font-semibold text-brand-text">No Password Health Issues</div>
+              <div className="text-sm text-brand-muted mt-0.5">
+                All vault credentials meet strength, uniqueness, and URL guidelines.
+              </div>
+            </div>
           </div>
-          <p className="text-xs text-brand-muted mb-3">
-            The same password is used across multiple accounts. If one is breached, all are at risk.
-          </p>
-          <Link
-            to="/passwords"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/15 border border-red-500/30 text-red-400 text-sm font-medium hover:bg-red-500/25 transition-colors"
-          >
-            Review &amp; Fix Reused Passwords
-          </Link>
-        </div>
-      )}
-
-      {/* All good */}
-      {weakItems.length === 0 && reusedGroups.length === 0 && items.length > 0 && (
-        <div className="p-6 rounded-2xl bg-brand-accent/10 border border-brand-accent/30 flex items-center gap-4">
-          <div className="p-3 rounded-xl bg-brand-accent/20">
-            <CheckCircle className="w-6 h-6 text-brand-accent" />
-          </div>
-          <div>
-            <div className="font-semibold text-brand-text">Your vault looks secure!</div>
-            <div className="text-sm text-brand-muted mt-0.5">No weak or reused passwords detected. Keep it up.</div>
-          </div>
-        </div>
+        )
       )}
 
       {/* Active Sessions */}
-      <div className="p-5 rounded-2xl bg-brand-card border border-brand-border">
-        <div className="flex items-center gap-2 mb-4">
-          <Monitor className="w-4 h-4 text-brand-accent" />
-          <h3 className="font-semibold text-brand-text text-sm">Active Sessions</h3>
+      <div className="p-5 rounded-2xl bg-brand-card border border-brand-border space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Monitor className="w-4 h-4 text-brand-accent" />
+            <h3 className="font-semibold text-brand-text text-sm">Active Sessions</h3>
+          </div>
+          {sessions.some((s) => !s.isCurrent) && (
+            <button
+              onClick={handleRevokeAllOther}
+              disabled={revokingAll}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 disabled:opacity-50 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              {revokingAll ? 'Revoking…' : 'Revoke All Other Sessions'}
+            </button>
+          )}
         </div>
         {sessionsLoading ? (
           <div className="flex items-center gap-2 text-brand-muted text-sm">
@@ -245,13 +371,20 @@ export const SecurityCenterPage: React.FC = () => {
           <p className="text-sm text-brand-muted">No active sessions found.</p>
         ) : (
           <div className="space-y-2">
-            {sessions.slice(0, 5).map((s) => (
+            {sessions.map((s) => (
               <div key={s.id} className="flex items-center justify-between p-3 rounded-xl bg-brand-surface">
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-brand-text truncate">{s.userAgent || 'Unknown device'}</div>
+                  <div className="text-xs font-medium text-brand-text truncate">
+                    {s.userAgent || 'Unknown device'}
+                  </div>
                   <div className="text-[11px] text-brand-muted mt-0.5">
-                    {s.ipAddress || 'Unknown IP'} · Expires {new Date(s.expiresAt).toLocaleDateString()}
-                    {s.isCurrent && <span className="ml-2 px-1.5 py-0.5 rounded bg-brand-accent/20 text-brand-accent text-[10px]">Current</span>}
+                    IP: {s.ipAddress || 'Unknown'} · Login: {new Date(s.createdAt).toLocaleDateString()}
+                    {s.lastActiveAt && ` · Last active: ${new Date(s.lastActiveAt).toLocaleTimeString()}`}
+                    {s.isCurrent && (
+                      <span className="ml-2 px-1.5 py-0.5 rounded bg-brand-accent/20 text-brand-accent text-[10px]">
+                        Current
+                      </span>
+                    )}
                   </div>
                 </div>
                 {!s.isCurrent && (
@@ -261,7 +394,11 @@ export const SecurityCenterPage: React.FC = () => {
                     className="ml-3 p-1.5 rounded-lg text-brand-muted hover:text-red-400 hover:bg-red-500/10 transition-colors"
                     title="Revoke session"
                   >
-                    {revoking === s.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    {revoking === s.id ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
                   </button>
                 )}
               </div>
@@ -270,26 +407,47 @@ export const SecurityCenterPage: React.FC = () => {
         )}
       </div>
 
-      {/* Recent Security Events */}
-      {events.length > 0 && (
-        <div className="p-5 rounded-2xl bg-brand-card border border-brand-border">
-          <div className="flex items-center gap-2 mb-4">
+      {/* Security Activity */}
+      <div className="p-5 rounded-2xl bg-brand-card border border-brand-border space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
             <Activity className="w-4 h-4 text-brand-accent" />
-            <h3 className="font-semibold text-brand-text text-sm">Recent Security Events</h3>
+            <h3 className="font-semibold text-brand-text text-sm">Security Activity</h3>
           </div>
+          <div className="flex gap-1.5 overflow-x-auto">
+            {(['all', 'auth', '2fa', 'session', 'vault'] as const).map((f) => (
+              <button
+                key={f}
+                onClick={() => setEventFilter(f)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium uppercase transition-colors ${
+                  eventFilter === f
+                    ? 'bg-brand-accent text-brand-bg'
+                    : 'bg-brand-surface text-brand-muted hover:text-brand-text'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        </div>
+        {filteredEvents.length === 0 ? (
+          <p className="text-xs text-brand-muted">No matching security events recorded.</p>
+        ) : (
           <div className="space-y-2">
-            {events.slice(0, 10).map((evt) => (
+            {filteredEvents.slice(0, 15).map((evt) => (
               <div key={evt.id} className="flex items-center gap-3 p-3 rounded-xl bg-brand-surface">
                 <Clock className="w-3.5 h-3.5 text-brand-muted shrink-0" />
                 <div className="flex-1 min-w-0">
                   <div className="text-xs font-medium text-brand-text">{evt.eventType.replace(/_/g, ' ')}</div>
-                  <div className="text-[11px] text-brand-muted">{new Date(evt.timestamp).toLocaleString()}</div>
+                  <div className="text-[11px] text-brand-muted">
+                    {new Date(evt.timestamp).toLocaleString()}
+                  </div>
                 </div>
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };

@@ -218,33 +218,33 @@ export class AuthService {
     // Verify Two-Factor Authentication if enabled
     if (user.twoFactorEnabled) {
       if (!input.totpCode) {
-        throw new UnauthorizedError('Two-factor authentication code is required');
+        // Issue short-lived, restricted 2FA challenge token (5 min) without creating a session
+        const twoFactorToken = `2fa:${crypto.randomBytes(32).toString('hex')}`;
+        await prisma.authChallenge.create({
+          data: {
+            userId: user.id,
+            challenge: twoFactorToken,
+            expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+          },
+        });
+        const err = new UnauthorizedError('Two-factor authentication code is required');
+        (err as any).details = { twoFactorToken };
+        throw err;
       }
+
       const codeOrRec = input.totpCode.trim();
       let twoFactorVerified = false;
 
-      if (codeOrRec.length === 6 && user.encryptedTotpSecret) {
+      if (/^\d{6}$/.test(codeOrRec) && user.encryptedTotpSecret) {
         try {
-          const secret = TotpService.decryptTotpSecret(user.encryptedTotpSecret);
-          twoFactorVerified = TotpService.verifyCode(secret, codeOrRec);
+          twoFactorVerified = await TotpService.verifyUserTotp(user.id, codeOrRec);
         } catch {
           twoFactorVerified = false;
         }
       }
 
       if (!twoFactorVerified) {
-        // Check recovery code
-        const codeHash = crypto.createHash('sha256').update(codeOrRec.toUpperCase()).digest('hex');
-        const rec = await prisma.recoveryCode.findFirst({
-          where: { userId: user.id, codeHash, usedAt: null },
-        });
-        if (rec) {
-          twoFactorVerified = true;
-          await prisma.recoveryCode.update({
-            where: { id: rec.id },
-            data: { usedAt: new Date() },
-          });
-        }
+        twoFactorVerified = await TotpService.consumeRecoveryCode(user.id, codeOrRec);
       }
 
       if (!twoFactorVerified) {
@@ -269,6 +269,75 @@ export class AuthService {
     });
 
     logger.security('User authenticated successfully', { userId: user.id });
+
+    return {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      twoFactorEnabled: user.twoFactorEnabled,
+    };
+  }
+
+  /**
+   * Completes a 2-step login using a restricted twoFactorToken and either a TOTP or recovery code.
+   */
+  public static async completeTwoFactorLogin(
+    twoFactorToken: string,
+    code: string,
+    mode: 'totp' | 'recovery' = 'totp'
+  ) {
+    if (!twoFactorToken || !twoFactorToken.startsWith('2fa:')) {
+      throw new UnauthorizedError('Invalid two-factor authentication token');
+    }
+
+    const challengeRecord = await prisma.authChallenge.findUnique({
+      where: { challenge: twoFactorToken },
+      include: { user: true },
+    });
+
+    if (
+      !challengeRecord ||
+      challengeRecord.usedAt !== null ||
+      new Date() > challengeRecord.expiresAt
+    ) {
+      throw new UnauthorizedError('Two-factor authentication challenge expired or invalid');
+    }
+
+    const user = challengeRecord.user;
+    if (!user.twoFactorEnabled) {
+      throw new UnauthorizedError('Two-factor authentication is not enabled for this user');
+    }
+
+    const trimmed = code.trim();
+    const verified =
+      mode === 'recovery'
+        ? await TotpService.consumeRecoveryCode(user.id, trimmed)
+        : await TotpService.verifyUserTotp(user.id, trimmed);
+
+    if (!verified) {
+      await prisma.securityEvent.create({
+        data: {
+          userId: user.id,
+          eventType: 'AUTH_2FA_FAILED',
+          metadata: JSON.stringify({ mode }),
+        },
+      });
+      throw new UnauthorizedError('Invalid Two-Factor Authentication or Recovery Code');
+    }
+
+    // Consume restricted 2FA challenge token (single-use anti-replay)
+    await prisma.authChallenge.update({
+      where: { id: challengeRecord.id },
+      data: { usedAt: new Date() },
+    });
+
+    await prisma.securityEvent.create({
+      data: {
+        userId: user.id,
+        eventType: 'AUTH_LOGIN_SUCCESS',
+        metadata: JSON.stringify({ email: user.email, twoFactorMode: mode }),
+      },
+    });
 
     return {
       id: user.id,

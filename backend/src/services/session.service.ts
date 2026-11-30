@@ -73,6 +73,16 @@ export class SessionService {
       return null;
     }
 
+    // Update lastActiveAt if more than 30 seconds have elapsed
+    if (Date.now() - session.lastActiveAt.getTime() > 30_000) {
+      await prisma.session
+        .update({
+          where: { id: session.id },
+          data: { lastActiveAt: new Date() },
+        })
+        .catch(() => {});
+    }
+
     return session;
   }
 

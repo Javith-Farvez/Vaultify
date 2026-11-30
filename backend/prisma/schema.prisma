@@ -17,6 +17,7 @@ model User {
   authSalt            String          @map("auth_salt") @db.VarChar(255)
   twoFactorEnabled    Boolean         @default(false) @map("two_factor_enabled")
   encryptedTotpSecret String?         @map("encrypted_totp_secret") @db.Text
+  lastTotpStep        Int?            @map("last_totp_step")
   createdAt           DateTime        @default(now()) @map("created_at")
   updatedAt           DateTime        @updatedAt @map("updated_at")
 
@@ -50,9 +51,10 @@ model Session {
   userId    String   @map("user_id") @db.Uuid
   tokenHash String   @unique @map("token_hash") @db.VarChar(255)
   userAgent String?  @map("user_agent") @db.VarChar(500)
-  ipAddress String?  @map("ip_address") @db.VarChar(100)
-  expiresAt DateTime @map("expires_at")
-  createdAt DateTime @default(now()) @map("created_at")
+  ipAddress    String?  @map("ip_address") @db.VarChar(100)
+  expiresAt    DateTime @map("expires_at")
+  lastActiveAt DateTime @default(now()) @map("last_active_at")
+  createdAt    DateTime @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

@@ -55,20 +55,30 @@ router.get(
 // Two-Factor Authentication (TOTP & Recovery Codes)
 router.post(
   '/2fa/setup',
+  authRateLimiter,
   requireAuth,
   TotpController.setup
 );
 
 router.post(
   '/2fa/enable',
+  authRateLimiter,
   requireAuth,
   TotpController.enable
 );
 
 router.post(
   '/2fa/disable',
+  authRateLimiter,
   requireAuth,
   TotpController.disable
+);
+
+router.post(
+  '/2fa/recovery/regenerate',
+  authRateLimiter,
+  requireAuth,
+  TotpController.regenerateRecovery
 );
 
 export default router;

@@ -98,6 +98,7 @@ export interface SessionItem {
   userAgent: string | null;
   ipAddress: string | null;
   expiresAt: string;
+  lastActiveAt?: string;
   createdAt: string;
   isCurrent: boolean;
 }
