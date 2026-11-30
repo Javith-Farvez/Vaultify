@@ -1,8 +1,11 @@
 const { default: EmbeddedPostgres } = require('embedded-postgres');
 const path = require('path');
+const fs = require('fs');
+
+const databaseDir = path.resolve(__dirname, '../.pgdata');
 
 const pg = new EmbeddedPostgres({
-  databaseDir: path.resolve(__dirname, '../.pgdata'),
+  databaseDir,
   port: 5432,
   user: 'vaultify_user',
   password: 'vaultify_secure_password_2026',
@@ -12,7 +15,9 @@ const pg = new EmbeddedPostgres({
 async function main() {
   try {
     console.log('Ensuring PostgreSQL is running on port 5432...');
-    await pg.initialise();
+    if (!fs.existsSync(path.join(databaseDir, 'PG_VERSION'))) {
+      await pg.initialise();
+    }
     await pg.start();
     console.log('PostgreSQL running on localhost:5432');
   } catch (err) {

@@ -18,6 +18,10 @@ import {
   X,
   ChevronRight,
   RefreshCw,
+  Star,
+  Cloud,
+  CloudOff,
+  AlertTriangle,
 } from 'lucide-react';
 import { ToastContainer } from '../components/ui/Toast';
 import { useAuthStore } from '../store/useAuthStore';
@@ -31,14 +35,15 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { label: 'Overview',       icon: LayoutDashboard, to: '/dashboard' },
-  { label: 'Passwords',      icon: KeyRound,         to: '/passwords' },
-  { label: 'Secure Notes',   icon: StickyNote,       to: '/notes' },
-  { label: 'Credit Cards',   icon: CreditCard,       to: '/cards' },
-  { label: 'Identities',     icon: UserCircle,       to: '/identities' },
-  { label: 'Generator',      icon: Zap,              to: '/generator' },
-  { label: 'Security Center',icon: ShieldCheck,      to: '/security' },
-  { label: 'Settings',       icon: Settings,         to: '/settings' },
+  { label: 'Overview', icon: LayoutDashboard, to: '/dashboard' },
+  { label: 'Passwords', icon: KeyRound, to: '/passwords' },
+  { label: 'Favorites', icon: Star, to: '/favorites' },
+  { label: 'Secure Notes', icon: StickyNote, to: '/notes' },
+  { label: 'Credit Cards', icon: CreditCard, to: '/cards' },
+  { label: 'Identities', icon: UserCircle, to: '/identities' },
+  { label: 'Generator', icon: Zap, to: '/generator' },
+  { label: 'Security Center', icon: ShieldCheck, to: '/security' },
+  { label: 'Settings', icon: Settings, to: '/settings' },
 ];
 
 function SidebarNav({
@@ -47,7 +52,13 @@ function SidebarNav({
   const location = useLocation();
   const navigate = useNavigate();
   const { isVaultUnlocked, lockVault, logout, user } = useAuthStore();
-  const { isSyncing } = useVaultStore();
+  const {
+    syncStatus,
+    vaultVersion,
+    retrySync,
+    resolveConflictUseRemote,
+    resolveConflictForceLocal,
+  } = useVaultStore();
 
   const handleLogout = async () => {
     await logout();
@@ -84,11 +95,10 @@ function SidebarNav({
               key={item.to}
               to={item.to}
               onClick={onClose}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all group ${
-                isActive
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all group ${isActive
                   ? 'bg-brand-accent/15 text-brand-accent border border-brand-accent/20'
                   : 'text-brand-muted hover:bg-brand-card hover:text-brand-text'
-              }`}
+                }`}
             >
               <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-brand-accent' : 'text-brand-muted group-hover:text-brand-text'}`} />
               <span className="flex-1">{item.label}</span>
@@ -103,13 +113,67 @@ function SidebarNav({
         })}
       </nav>
 
-      {/* Sync indicator */}
-      {isSyncing && (
-        <div className="px-4 py-2 flex items-center gap-2 text-xs text-brand-muted border-t border-brand-border">
-          <RefreshCw className="w-3 h-3 animate-spin text-brand-accent" />
-          <span>Syncing encrypted vault…</span>
+      {/* Cloud Sync Status */}
+      <div className="px-4 py-2.5 border-t border-brand-border text-xs space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {syncStatus === 'syncing' && (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-brand-accent shrink-0" />
+                <span className="text-brand-muted truncate">Syncing…</span>
+              </>
+            )}
+            {syncStatus === 'synced' && (
+              <>
+                <Cloud className="w-3.5 h-3.5 text-brand-accent shrink-0" />
+                <span className="text-brand-accent font-medium truncate">Synced · v{vaultVersion}</span>
+              </>
+            )}
+            {syncStatus === 'offline' && (
+              <>
+                <CloudOff className="w-3.5 h-3.5 text-brand-warning shrink-0" />
+                <span className="text-brand-warning font-medium truncate">Offline</span>
+              </>
+            )}
+            {syncStatus === 'failed' && (
+              <>
+                <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                <span className="text-red-400 font-medium truncate">Sync failed</span>
+              </>
+            )}
+            {syncStatus === 'conflict' && (
+              <>
+                <AlertTriangle className="w-3.5 h-3.5 text-brand-warning shrink-0" />
+                <span className="text-brand-warning font-medium truncate">Conflict detected</span>
+              </>
+            )}
+          </div>
+          {(syncStatus === 'failed' || syncStatus === 'offline') && (
+            <button
+              onClick={() => retrySync().catch(() => {})}
+              className="text-[11px] text-brand-accent hover:underline shrink-0"
+            >
+              Retry
+            </button>
+          )}
         </div>
-      )}
+        {syncStatus === 'conflict' && (
+          <div className="flex gap-1.5 pt-1">
+            <button
+              onClick={() => resolveConflictUseRemote().catch(() => {})}
+              className="flex-1 py-1 px-2 rounded bg-brand-card border border-brand-border text-[10px] text-brand-muted hover:text-brand-text"
+            >
+              Use Remote
+            </button>
+            <button
+              onClick={() => resolveConflictForceLocal().catch(() => {})}
+              className="flex-1 py-1 px-2 rounded bg-brand-accent/15 border border-brand-accent/30 text-[10px] text-brand-accent"
+            >
+              Keep Local
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Bottom Controls */}
       <div className="px-3 pb-4 space-y-1 border-t border-brand-border pt-3">

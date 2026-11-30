@@ -52,10 +52,10 @@ const StatCard: React.FC<StatCardProps> = ({ icon: Icon, label, value, color = '
 // ── Item type icon ─────────────────────────────────────────────────────────────
 const TypeIcon: React.FC<{ type: VaultItem['type'] }> = ({ type }) => {
   const map = {
-    login:    { icon: KeyRound,    color: 'text-brand-accent',   bg: 'bg-brand-accent/10' },
-    note:     { icon: StickyNote,  color: 'text-purple-400',     bg: 'bg-purple-500/10' },
-    card:     { icon: CreditCard,  color: 'text-blue-400',       bg: 'bg-blue-500/10' },
-    identity: { icon: UserCircle,  color: 'text-amber-400',      bg: 'bg-amber-500/10' },
+    login: { icon: KeyRound, color: 'text-brand-accent', bg: 'bg-brand-accent/10' },
+    note: { icon: StickyNote, color: 'text-purple-400', bg: 'bg-purple-500/10' },
+    card: { icon: CreditCard, color: 'text-blue-400', bg: 'bg-blue-500/10' },
+    identity: { icon: UserCircle, color: 'text-amber-400', bg: 'bg-amber-500/10' },
   };
   const cfg = map[type] || map.login;
   const Icon = cfg.icon;
@@ -73,7 +73,7 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     if (items.length === 0) {
-      loadAndDecryptVault().catch(() => {});
+      loadAndDecryptVault().catch(() => { });
     }
   }, []);
 
@@ -97,7 +97,7 @@ export const DashboardPage: React.FC = () => {
     try {
       await navigator.clipboard.writeText(text);
       toast.success('Copied', `${label} copied to clipboard.`);
-      setTimeout(() => {}, 30000);
+      setTimeout(() => { }, 30000);
     } catch {
       toast.error('Copy Failed', 'Clipboard access denied.');
     }
@@ -128,10 +128,10 @@ export const DashboardPage: React.FC = () => {
 
       {/* Stats grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard icon={KeyRound}     label="Total Passwords"  value={loginItems.length}  color="text-brand-accent"   to="/passwords" />
-        <StatCard icon={AlertTriangle} label="Weak Passwords"   value={weakPasswords.length} color={weakPasswords.length > 0 ? 'text-brand-warning' : 'text-brand-accent'} to="/security" />
-        <StatCard icon={RefreshCw}    label="Reused Passwords" value={reusedCount}         color={reusedCount > 0 ? 'text-red-400' : 'text-brand-accent'} to="/security" />
-        <StatCard icon={ShieldCheck}  label="Security Score"   value={`${securityScore}%`} color={securityScore >= 80 ? 'text-brand-accent' : securityScore >= 50 ? 'text-brand-warning' : 'text-red-400'} to="/security" />
+        <StatCard icon={KeyRound} label="Total Passwords" value={loginItems.length} color="text-brand-accent" to="/passwords" />
+        <StatCard icon={AlertTriangle} label="Weak Passwords" value={weakPasswords.length} color={weakPasswords.length > 0 ? 'text-brand-warning' : 'text-brand-accent'} to="/security" />
+        <StatCard icon={RefreshCw} label="Reused Passwords" value={reusedCount} color={reusedCount > 0 ? 'text-red-400' : 'text-brand-accent'} to="/security" />
+        <StatCard icon={ShieldCheck} label="Security Score" value={`${securityScore}%`} color={securityScore >= 80 ? 'text-brand-accent' : securityScore >= 50 ? 'text-brand-warning' : 'text-red-400'} to="/security" />
       </div>
 
       {/* Quick Actions */}
@@ -139,10 +139,10 @@ export const DashboardPage: React.FC = () => {
         <h2 className="text-sm font-semibold text-brand-muted uppercase tracking-wider mb-3">Quick Actions</h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
-            { icon: Plus,      label: 'Add Password',     to: '/passwords',   color: 'text-brand-accent' },
-            { icon: Zap,       label: 'Generate Password',to: '/generator',   color: 'text-purple-400' },
-            { icon: ShieldCheck,label: 'Security Report', to: '/security',    color: 'text-blue-400' },
-            { icon: Star,      label: 'Favorites',        to: '/passwords',   color: 'text-amber-400' },
+            { icon: Plus, label: 'Add Password', to: '/passwords', color: 'text-brand-accent' },
+            { icon: Zap, label: 'Generate Password', to: '/generator', color: 'text-purple-400' },
+            { icon: ShieldCheck, label: 'Security Report', to: '/security', color: 'text-blue-400' },
+            { icon: Star, label: 'Favorites', to: '/passwords', color: 'text-amber-400' },
           ].map(({ icon: Icon, label, to, color }) => (
             <Link
               key={label}

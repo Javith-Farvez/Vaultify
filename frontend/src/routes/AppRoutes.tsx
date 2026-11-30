@@ -6,6 +6,7 @@ import { RegisterPage } from '../pages/RegisterPage';
 import { LockScreenPage } from '../pages/LockScreenPage';
 import { DashboardPage } from '../pages/DashboardPage';
 import { PasswordsPage } from '../pages/PasswordsPage';
+import { FavoritesPage } from '../pages/FavoritesPage';
 import { GeneratorPage } from '../pages/GeneratorPage';
 import { NotesPage } from '../pages/NotesPage';
 import { IdentitiesPage } from '../pages/IdentitiesPage';
@@ -115,6 +116,14 @@ export const AppRoutes: React.FC = () => {
         element={
           <ProtectedRoute>
             <PasswordsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/favorites"
+        element={
+          <ProtectedRoute>
+            <FavoritesPage />
           </ProtectedRoute>
         }
       />
