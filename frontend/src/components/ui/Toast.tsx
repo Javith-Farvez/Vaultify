@@ -8,14 +8,14 @@ const icons: Record<ToastType, React.ReactNode> = {
   success: <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />,
   error: <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />,
   warning: <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />,
-  info: <Info className="w-5 h-5 text-cyan-400 shrink-0" />,
+  info: <Info className="w-5 h-5 text-brand-highlight shrink-0" />,
 };
 
 const styles: Record<ToastType, string> = {
-  success: 'border-emerald-500/30 bg-vault-900/95 shadow-glow-emerald',
-  error: 'border-red-500/30 bg-vault-900/95 shadow-red-500/10',
-  warning: 'border-amber-500/30 bg-vault-900/95 shadow-amber-500/10',
-  info: 'border-cyan-500/30 bg-vault-900/95 shadow-glow-cyan',
+  success: 'border-brand-accent/35 bg-brand-card/95 shadow-glow-brand',
+  error: 'border-red-500/35 bg-brand-card/95 shadow-red-500/10',
+  warning: 'border-amber-500/35 bg-brand-card/95 shadow-amber-500/10',
+  info: 'border-brand-highlight/35 bg-brand-card/95 shadow-glow-purple',
 };
 
 export const ToastContainer: React.FC = () => {

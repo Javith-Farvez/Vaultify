@@ -15,15 +15,15 @@ export const Loading: React.FC<LoadingProps> = ({
 }) => {
   if (size === 'fullscreen') {
     return (
-      <div className="fixed inset-0 z-50 bg-vault-950/80 backdrop-blur-md flex flex-col items-center justify-center space-y-4">
+      <div className="fixed inset-0 z-50 bg-brand-bg/85 backdrop-blur-md flex flex-col items-center justify-center space-y-4">
         <div className="relative flex items-center justify-center">
-          <div className="w-16 h-16 rounded-full border-2 border-cyan-500/20 border-t-cyan-500 animate-spin" />
-          <Shield className="w-7 h-7 text-cyan-400 absolute" />
+          <div className="w-16 h-16 rounded-full border-2 border-brand-accent/20 border-t-brand-accent animate-spin" />
+          <Shield className="w-7 h-7 text-brand-accent absolute" />
         </div>
         <div className="text-center">
-          <p className="text-sm font-medium text-slate-200">{label}</p>
+          <p className="text-sm font-medium text-brand-text">{label}</p>
           {isCryptographic && (
-            <p className="text-xs text-cyan-400/80 mt-1 font-mono">Zero-Knowledge Key Derivation in progress</p>
+            <p className="text-xs text-brand-accent/85 mt-1 font-mono">Zero-Knowledge Key Derivation in progress</p>
           )}
         </div>
       </div>
@@ -38,8 +38,8 @@ export const Loading: React.FC<LoadingProps> = ({
 
   return (
     <div className="flex items-center justify-center gap-2.5 py-4">
-      <Loader2 className={cn('animate-spin text-cyan-400', spinnerSizes[size])} />
-      {label && <span className="text-xs font-medium text-slate-400">{label}</span>}
+      <Loader2 className={cn('animate-spin text-brand-accent', spinnerSizes[size])} />
+      {label && <span className="text-xs font-medium text-brand-muted">{label}</span>}
     </div>
   );
 };

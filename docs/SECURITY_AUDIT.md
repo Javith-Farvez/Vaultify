@@ -70,7 +70,7 @@ All Critical, High, and Medium implementation bugs discovered during the audit w
 | **VULN-10** | **Medium** | `frontend/src/pages/LoginPage.tsx` | 2FA input `maxLength={8}` prevents entering 17-character recovery codes | **Fixed & Verified** |
 | **VULN-11** | **Medium** | `frontend/nginx.conf` | Nginx CSP allowed `script-src 'unsafe-inline'` and hardcoded localhost `connect-src` | **Fixed & Verified** |
 | **VULN-12** | **Low** | `frontend/src/pages/{HomePage,RegisterPage}.tsx` | Misleading crypto/FAQ copy (`PBKDF2-SHA-512` vs SHA-256, TOTP encrypted with master key) | **Fixed & Verified** |
-| **VULN-13** | **Low / Info** | `backend/src/`, `frontend/src/store/useToastStore.ts` | Unused duplicate backend files (`env.ts`, `errorHandler.ts`, `rateLimiter.ts`, `security.ts`, `validate.ts`, `response.ts`, `prisma.ts`) & `Math.random()` for toast UI ID | **Toast ID Fixed; Dead Files Documented** |
+| **VULN-13** | **Low / Info** | `backend/src/`, `frontend/src/store/useToastStore.ts` | Unused duplicate backend files (`env.ts`, `errorHandler.ts`, `rateLimiter.ts`, `security.ts`, `validate.ts`, `prisma.ts`, `services/index.ts`) & `Math.random()` for toast UI ID | **Fixed & Removed (Phase 9/11)** |
 
 ---
 
@@ -150,8 +150,8 @@ All Critical, High, and Medium implementation bugs discovered during the audit w
 - **Remediation:** Corrected copy to accurately describe `PBKDF2-HMAC-SHA-256`, server-side AES-256-GCM encryption of TOTP secrets, and the distinction between recovery codes (2FA fallback) and Master Password (unrecoverable).
 
 #### VULN-13 (Low / Informational) — Unused Duplicate Backend Files & Non-Crypto `Math.random()`
-- **Affected Component:** `frontend/src/store/useToastStore.ts` (fixed -> `crypto.randomUUID()`), and unused backend modules (`config/env.ts`, `middleware/errorHandler.ts`, `middleware/rateLimiter.ts`, `middleware/security.ts`, `middleware/validate.ts`, `utils/response.ts`, `utils/prisma.ts`).
-- **Recommendation:** Remove unused duplicate backend modules in a dedicated cleanup PR to prevent future accidental imports.
+- **Affected Component:** `frontend/src/store/useToastStore.ts`, and duplicate backend modules (`config/env.ts`, `middleware/errorHandler.ts`, `middleware/rateLimiter.ts`, `middleware/security.ts`, `middleware/validate.ts`, `utils/prisma.ts`, `services/index.ts`).
+- **Remediation:** Toast UI ID switched to `crypto.randomUUID()` in Phase 9; unreferenced duplicate backend modules and unused frontend legacy pages removed in Phase 11.
 
 ---
 
@@ -214,7 +214,7 @@ All Critical, High, and Medium implementation bugs discovered during the audit w
 1. Deploy exclusively behind HTTPS TLS termination (e.g., Caddy/Traefik/Cloudflare) and generate high-entropy 256-bit `SESSION_SECRET`, `AUTH_PROTOCOL_SECRET`, and `TOTP_ENCRYPTION_KEY` values via `openssl rand -hex 32`.
 2. Plan SemVer-major migration to `zod@4.x` and unify all workspaces on `vitest@5.x`.
 3. Add a Master Password Rotation workflow in Settings (re-deriving new salt, updating `authVerifier`, and re-encrypting the vault atomically).
-4. Remove unused legacy duplicate files in `backend/src/` (`env.ts`, `errorHandler.ts`, `rateLimiter.ts`, `security.ts`, `validate.ts`, `response.ts`, `prisma.ts`).
+4. ~~Remove unused legacy duplicate files in `backend/src/`~~ *(Completed in Phase 11).*
 5. Consider upgrading client authentication to OPAQUE (RFC 9807) and adding Argon2id WASM key derivation as an alternative to PBKDF2.
 
 ---

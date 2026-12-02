@@ -1,25 +1,26 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { HomePage } from '../pages/HomePage';
 import { LoginPage } from '../pages/LoginPage';
 import { RegisterPage } from '../pages/RegisterPage';
 import { LockScreenPage } from '../pages/LockScreenPage';
-import { DashboardPage } from '../pages/DashboardPage';
-import { PasswordsPage } from '../pages/PasswordsPage';
-import { FavoritesPage } from '../pages/FavoritesPage';
-import { GeneratorPage } from '../pages/GeneratorPage';
-import { NotesPage } from '../pages/NotesPage';
-import { IdentitiesPage } from '../pages/IdentitiesPage';
-import { CardsPage } from '../pages/CardsPage';
-import { SecurityDashboard } from '../pages/security/SecurityDashboard';
-import { BreachReport } from '../pages/security/BreachReport';
-import { SecurityActivity } from '../pages/security/SecurityActivity';
-import { SettingsPage } from '../pages/SettingsPage';
-import { CryptoDemoPage } from '../pages/CryptoDemoPage';
 import { PublicLayout } from '../layouts/PublicLayout';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { useAuthStore } from '../store/useAuthStore';
 import { Loading } from '../components/ui/Loading';
+
+const DashboardPage = lazy(() => import('../pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const PasswordsPage = lazy(() => import('../pages/PasswordsPage').then((m) => ({ default: m.PasswordsPage })));
+const FavoritesPage = lazy(() => import('../pages/FavoritesPage').then((m) => ({ default: m.FavoritesPage })));
+const GeneratorPage = lazy(() => import('../pages/GeneratorPage').then((m) => ({ default: m.GeneratorPage })));
+const NotesPage = lazy(() => import('../pages/NotesPage').then((m) => ({ default: m.NotesPage })));
+const IdentitiesPage = lazy(() => import('../pages/IdentitiesPage').then((m) => ({ default: m.IdentitiesPage })));
+const CardsPage = lazy(() => import('../pages/CardsPage').then((m) => ({ default: m.CardsPage })));
+const SecurityDashboard = lazy(() => import('../pages/security/SecurityDashboard').then((m) => ({ default: m.SecurityDashboard })));
+const BreachReport = lazy(() => import('../pages/security/BreachReport').then((m) => ({ default: m.BreachReport })));
+const SecurityActivity = lazy(() => import('../pages/security/SecurityActivity').then((m) => ({ default: m.SecurityActivity })));
+const SettingsPage = lazy(() => import('../pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const CryptoDemoPage = lazy(() => import('../pages/CryptoDemoPage').then((m) => ({ default: m.CryptoDemoPage })));
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -59,6 +60,13 @@ export const AppRoutes: React.FC = () => {
   }
 
   return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-brand-bg">
+          <Loading size="lg" label="Loading secure view..." />
+        </div>
+      }
+    >
     <Routes>
       {/* Public routes */}
       <Route
@@ -203,5 +211,6 @@ export const AppRoutes: React.FC = () => {
       {/* Catch-all */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 };

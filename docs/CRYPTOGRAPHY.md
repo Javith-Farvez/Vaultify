@@ -95,18 +95,19 @@ To prevent cross-protocol key leakage, Vaultify derives two orthogonal key trees
 ### Why a Transmitted Hash Is Not Sufficient Alone:
 In naive architectures, developers often hash the password on the client and send `hash(password)` to the backend. If the backend simply compares stored hash with received hash, **the received hash effectively becomes the password**. Anyone intercepting the network traffic or accessing the server database can replay that hash to impersonate the user.
 
-### Vaultify's Zero-Knowledge Authentication Flow:
-1. **Pre-Login Phase**:
-   - Client sends user's email: `POST /api/v1/auth/pre-login { email }`.
-   - Server returns the user's public cryptographic salt and KDF parameters: `{ salt, iterations, kdfAlgorithm }`.
-2. **Key Derivation Phase (Client)**:
-   - Client derives MAK and computes: `AuthProof = SHA-256("vaultify-auth-proof-v1:" || MAK)`.
-   - Client derives MEK (`extractable: false`) and holds it in volatile memory.
+### Vaultify's Zero-Knowledge Challenge-Response Authentication Flow:
+1. **Challenge Request Phase**:
+   - Client sends user's email: `POST /api/auth/challenge { email }`.
+   - Server generates a 32-byte CSPRNG cryptographic challenge (stored with a 2-minute TTL, single-use) and returns `{ challenge, authSalt, kdfParams }`.
+2. **Key Derivation & Proof Phase (Client)**:
+   - Client derives MAK (`PBKDF2-HMAC-SHA-256`, 600,000 iterations) and MEK (`extractable: false`, held strictly in volatile memory).
+   - Client derives `authVerifier` from `authSecret` (`authSecretBytes = PBKDF2(...)` -> `authVerifier = SHA-256("vaultify-auth-proof-v1:" || hex(authSecretBytes))`).
+   - Client computes `clientResponse = HMAC-SHA256(key = authVerifier, msg = challenge)`.
 3. **Session Authentication Phase**:
-   - Client sends `AuthProof` over TLS 1.3.
-   - The backend hashes `AuthProof` with a server-side pepper and compares it with the database record using constant-time comparison.
+   - Client submits `{ email, challenge, clientResponse }` over TLS.
+   - The backend recomputes the expected HMAC-SHA256 using the stored `authVerifier` and `challenge`, verifies with `crypto.timingSafeEqual`, atomically marks the challenge consumed, and issues an `HttpOnly` session cookie (with optional RFC 6238 TOTP / recovery-code verification if 2FA is enabled).
 4. **Future Zero-Knowledge Enhancements**:
-   - In production releases, Vaultify is designed to upgrade from static auth proofs to **SRP-6a (Secure Remote Password)** or **OPAQUE PAKE (Password-Authenticated Key Exchange)** / **WebAuthn PRF extension**, completely eliminating credential replay attacks even over compromised TLS channels.
+   - Vaultify can be further extended in future iterations with **OPAQUE PAKE** or **WebAuthn PRF** hardware-bound unlock without changing vault encryption envelopes.
 
 ---
 

@@ -38,18 +38,18 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="min-h-screen bg-vault-950 flex items-center justify-center p-4">
+        <div className="min-h-screen bg-brand-bg flex items-center justify-center p-4">
           <Card variant="glow" className="max-w-md w-full border-red-500/30">
             <CardTitle className="text-red-400">
               <AlertOctagon className="w-5 h-5 text-red-400" />
               Security Safe Mode Triggered
             </CardTitle>
-            <CardDescription className="mt-2 text-slate-300">
+            <CardDescription className="mt-2 text-brand-muted">
               An unexpected render error occurred. To preserve cryptographic state integrity, the current view was terminated safely.
             </CardDescription>
 
             <CardContent>
-              <div className="bg-vault-950/80 p-3 rounded-lg border border-vault-800 text-xs font-mono text-red-300/80 break-words max-h-36 overflow-y-auto">
+              <div className="bg-brand-bg/80 p-3 rounded-lg border border-brand-border text-xs font-mono text-red-300/85 break-words max-h-36 overflow-y-auto">
                 {this.state.error?.message || 'Unknown runtime error'}
               </div>
             </CardContent>

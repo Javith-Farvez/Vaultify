@@ -113,10 +113,64 @@ test.describe('Phase 9 – Complete Vaultify End-to-End Journey & Responsiveness
     await page.getByRole('button', { name: /Encrypt & Save Item/i }).click();
     await expect(page.getByText('E2E Corporate Card')).toBeVisible();
 
-    // 11. Search records
+    // 11. Edit, Favorite, Filter & Delete Password item + Search
     await navLink('Passwords').click();
     await page.getByPlaceholder(/Search vault/i).fill('GitHub E2E');
     await expect(page.getByText('GitHub E2E')).toBeVisible();
+
+    await page.locator('button[title="Toggle favorite"]').first().click();
+    await page.getByRole('button', { name: /^Favorites$/i }).click();
+    await expect(page.getByText('GitHub E2E')).toBeVisible();
+    await page.getByRole('button', { name: /^All$/i }).click();
+
+    await page.locator('button[title="Edit"]').first().click();
+    await page.getByPlaceholder(/GitHub, AWS, Gmail/i).fill('GitHub E2E Edited');
+    await page.getByRole('button', { name: /Save & Re-Encrypt/i }).click();
+    await expect(page.getByText('GitHub E2E Edited')).toBeVisible();
+
+    // Create & Delete a temporary password item
+    await page.getByPlaceholder(/Search vault/i).fill('');
+    await page.getByRole('button', { name: /Add Item/i }).first().click();
+    await page.getByPlaceholder(/GitHub, AWS, Gmail/i).fill('Temp Delete Item');
+    await page.getByPlaceholder('alice_dev').fill('temp_del');
+    await page.getByRole('button', { name: /Generate Password/i }).click();
+    await page.getByRole('button', { name: /Use Password/i }).click();
+    await page.getByRole('button', { name: /Encrypt & Save Item/i }).click();
+    await expect(page.getByText('Temp Delete Item')).toBeVisible();
+
+    await page.getByPlaceholder(/Search vault/i).fill('Temp Delete Item');
+    await page.locator('button[title="Delete"]').first().click();
+    await page.getByRole('button', { name: /^Delete$/i }).last().click();
+    await expect(page.getByText('Nothing matches "Temp Delete Item"')).toBeVisible();
+    await page.getByPlaceholder(/Search vault/i).fill('');
+    await expect(page.getByText('Temp Delete Item', { exact: true })).not.toBeVisible();
+
+    // Encrypted Export & Import Verification via Settings -> Privacy
+    await navLink('Settings').click();
+    await page.getByRole('button', { name: /^Privacy$/i }).click();
+    await page.getByRole('button', { name: /Export \/ Import Backup/i }).click();
+    await page.getByPlaceholder(/Choose a strong password for this backup file/i).fill('BackupPass#2026!');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: /Generate & Download Backup/i }).click(),
+    ]);
+    const backupFilePath = await download.path();
+    expect(backupFilePath).toBeTruthy();
+
+    // Test Backup Import with Wrong Password (must reject) then Correct Password
+    await page.getByRole('button', { name: /Export \/ Import Backup/i }).click();
+    await page.getByRole('button', { name: /Import \(JSON \/ CSV\)/i }).click();
+    await page.locator('input[type="file"]').setInputFiles(backupFilePath!);
+    await page.getByPlaceholder(/Password chosen when backup was created/i).fill('WrongBackupPass!');
+    await page.getByRole('button', { name: /Decrypt & Import Items/i }).click();
+    await expect(page.getByText(/Import Failed/i)).toBeVisible({ timeout: 10_000 });
+
+    await page.getByPlaceholder(/Password chosen when backup was created/i).fill('BackupPass#2026!');
+    await page.getByRole('button', { name: /Decrypt & Import Items/i }).click();
+    await expect(page.getByText(/Restored Backup/i)).toBeVisible({ timeout: 15_000 });
+
+    // Verify inactivity countdown indicator is visible inside Lock Vault button
+    await expect(page.getByRole('button', { name: /Lock Vault/i })).toContainText(/\d{1,2}:\d{2}/);
 
     // 12-13. View Security Dashboard & View Raw Encrypted Data
     await navLink('Security Center').click();
@@ -174,7 +228,7 @@ test.describe('Phase 9 – Complete Vaultify End-to-End Journey & Responsiveness
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
     await navLink('Secure Notes').click();
-    await expect(page.getByText('E2E Secret Note')).toBeVisible();
+    await expect(page.getByText('E2E Secret Note')).toHaveCount(2);
 
     // 19-20. Second session -> Revoke other session -> Verify revoked session returns 401
     const ctx2 = await browser.newContext();

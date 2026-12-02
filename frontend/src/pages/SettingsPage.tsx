@@ -24,6 +24,7 @@ import {
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Loading } from '../components/ui/Loading';
+import { BackupModal } from '../components/vault/BackupModal';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
 import { useNotificationStore } from '../store/useNotificationStore';
@@ -79,6 +80,7 @@ export const SettingsPage: React.FC = () => {
   const [events, setEvents] = useState<SecurityEventItem[]>([]);
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
   const [eventFilter, setEventFilter] = useState<'all' | 'auth' | '2fa' | 'session' | 'vault'>('all');
+  const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
 
   useEffect(() => {
     if (user?.name) setName(user.name);
@@ -731,7 +733,7 @@ export const SettingsPage: React.FC = () => {
           <div className="space-y-3 text-xs text-brand-muted leading-relaxed">
             <div className="p-4 rounded-xl bg-brand-surface border border-brand-border">
               <div className="font-semibold text-brand-text mb-1">1. Local Key Derivation</div>
-              Your Master Password never leaves your browser. Encryption keys are derived locally using PBKDF2-SHA-512 (600,000 iterations) and stored only in volatile memory as non-extractable WebCrypto <code className="text-brand-accent">CryptoKey</code> objects.
+              Your Master Password never leaves your browser. Encryption keys are derived locally using PBKDF2-HMAC-SHA-256 (600,000 iterations) and stored only in volatile memory as non-extractable WebCrypto <code className="text-brand-accent">CryptoKey</code> objects.
             </div>
             <div className="p-4 rounded-xl bg-brand-surface border border-brand-border">
               <div className="font-semibold text-brand-text mb-1">2. Client-Side AES-256-GCM</div>
@@ -741,6 +743,26 @@ export const SettingsPage: React.FC = () => {
               <div className="font-semibold text-brand-text mb-1">3. Zero-Persistence Memory</div>
               Decrypted vault items and encryption keys are never written to <code className="text-brand-accent">localStorage</code>, <code className="text-brand-accent">sessionStorage</code>, or cookies. Locking the vault immediately scrubs keys from memory.
             </div>
+          </div>
+
+          <div className="pt-4 border-t border-brand-border flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="text-sm font-semibold text-brand-text">Encrypted Backup &amp; Portability</div>
+              <p className="text-xs text-brand-muted mt-0.5">
+                {isVaultUnlocked
+                  ? 'Export your vault as an AES-256-GCM encrypted backup or import items from a backup/CSV file.'
+                  : 'Unlock your vault to export or import encrypted backups.'}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!isVaultUnlocked}
+              onClick={() => setIsBackupModalOpen(true)}
+              leftIcon={<Download className="w-4 h-4" />}
+            >
+              Export / Import Backup
+            </Button>
           </div>
         </div>
       )}
@@ -890,6 +912,11 @@ export const SettingsPage: React.FC = () => {
           )}
         </div>
       )}
+
+      <BackupModal
+        isOpen={isBackupModalOpen}
+        onClose={() => setIsBackupModalOpen(false)}
+      />
     </div>
   );
 };

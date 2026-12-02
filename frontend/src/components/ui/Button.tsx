@@ -28,19 +28,19 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     ref
   ) => {
     const baseStyles =
-      'relative inline-flex items-center justify-center font-medium rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-vault-950 disabled:opacity-50 disabled:cursor-not-allowed select-none';
+      'relative inline-flex items-center justify-center font-medium rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-brand-bg disabled:opacity-50 disabled:cursor-not-allowed select-none';
 
     const variants = {
       primary:
-        'bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold shadow-glow-cyan focus:ring-cyan-500 active:scale-[0.98]',
+        'bg-brand-accent hover:bg-brand-accentLight text-brand-bg font-semibold shadow-glow-brand focus:ring-brand-accent active:scale-[0.98]',
       secondary:
-        'bg-vault-800 hover:bg-vault-700 text-slate-100 border border-vault-700 focus:ring-slate-400 active:scale-[0.98]',
+        'bg-brand-card hover:bg-brand-surface text-brand-text border border-brand-border focus:ring-brand-accent/60 active:scale-[0.98]',
       outline:
-        'bg-transparent hover:bg-vault-850 text-cyan-400 border border-cyan-500/30 hover:border-cyan-400/60 focus:ring-cyan-500 active:scale-[0.98]',
+        'bg-transparent hover:bg-brand-surface text-brand-accent border border-brand-accent/35 hover:border-brand-accent/70 focus:ring-brand-accent active:scale-[0.98]',
       danger:
         'bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 focus:ring-red-500 active:scale-[0.98]',
       ghost:
-        'bg-transparent hover:bg-vault-800/60 text-slate-300 hover:text-white focus:ring-slate-500',
+        'bg-transparent hover:bg-brand-card/70 text-brand-muted hover:text-brand-text focus:ring-brand-border',
     };
 
     const sizes = {

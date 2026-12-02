@@ -42,7 +42,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label
             htmlFor={inputId}
-            className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+            className="block text-xs font-semibold uppercase tracking-wider text-brand-muted"
           >
             {label}
           </label>
@@ -50,7 +50,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
 
         <div className="relative flex items-center">
           {leftIcon && (
-            <div className="absolute left-3 flex items-center pointer-events-none text-slate-400">
+            <div className="absolute left-3 flex items-center pointer-events-none text-brand-muted">
               {leftIcon}
             </div>
           )}
@@ -61,8 +61,8 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             type={computedType}
             disabled={disabled}
             className={cn(
-              'w-full bg-vault-900 border border-vault-800 text-slate-100 placeholder-slate-500 rounded-lg text-sm transition-all duration-150',
-              'focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500',
+              'w-full bg-brand-surface border border-brand-border text-brand-text placeholder-brand-muted/60 rounded-lg text-sm transition-all duration-150',
+              'focus:outline-none focus:border-brand-accent focus:ring-1 focus:ring-brand-accent',
               'disabled:opacity-50 disabled:cursor-not-allowed',
               leftIcon ? 'pl-10' : 'pl-3.5',
               rightIcon || isPasswordToggleable ? 'pr-10' : 'pr-3.5',
@@ -78,7 +78,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
               tabIndex={-1}
-              className="absolute right-3 flex items-center text-slate-400 hover:text-slate-200 transition-colors focus:outline-none"
+              className="absolute right-3 flex items-center text-brand-muted hover:text-brand-text transition-colors focus:outline-none"
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -86,7 +86,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           )}
 
           {!isPasswordToggleable && rightIcon && (
-            <div className="absolute right-3 flex items-center pointer-events-none text-slate-400">
+            <div className="absolute right-3 flex items-center pointer-events-none text-brand-muted">
               {rightIcon}
             </div>
           )}
@@ -94,7 +94,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
 
         {error && <p className="text-xs text-red-400 font-medium">{error}</p>}
         {!error && helperText && (
-          <p className="text-xs text-slate-400">{helperText}</p>
+          <p className="text-xs text-brand-muted">{helperText}</p>
         )}
       </div>
     );

@@ -191,8 +191,8 @@ Retrieves currently authenticated session user.
 - **Authentication**: Session Cookie required
 - **Response**: `200 OK`
 
-### `POST /api/auth/2fa/setup`
-Initiates RFC 6238 TOTP setup, generates a 20-byte Base32 secret, an `otpauth://` URI, and 8 single-use emergency recovery codes.
+### `POST /api/auth/2fa/setup` (alias: `POST /api/2fa/setup`)
+Initiates RFC 6238 TOTP setup, generates a 20-byte Base32 secret, an `otpauth://` URI (plus QR code data URL), and 10 single-use emergency recovery codes.
 
 - **Authentication**: Session Cookie required
 - **Response**: `200 OK`
@@ -202,6 +202,7 @@ Initiates RFC 6238 TOTP setup, generates a 20-byte Base32 secret, an `otpauth://
   "data": {
     "secret": "JBSWY3DPEHPK3PXP...",
     "otpAuthUrl": "otpauth://totp/Vaultify:alice@example.com?secret=JBSWY3DPEHPK3PXP...&issuer=Vaultify",
+    "qrCodeDataUrl": "data:image/png;base64,...",
     "recoveryCodes": [
       "A1B2-C3D4",
       "E5F6-7890",
@@ -224,7 +225,40 @@ Verifies the initial 6-digit TOTP code and activates Two-Factor Authentication.
 ```
 - **Response**: `200 OK`
 
-### `POST /api/auth/2fa/disable`
+### `POST /api/2fa/verify`
+Verifies a TOTP code either during login challenge completion (using `twoFactorToken`) or for an authenticated session.
+
+- **Authentication**: `twoFactorToken` in body or Session Cookie
+- **Request Body**:
+```json
+{
+  "code": "123456",
+  "twoFactorToken": "optional-pending-2fa-jwt"
+}
+```
+- **Response**: `200 OK`
+
+### `POST /api/2fa/recovery/verify`
+Consumes a single-use recovery code to complete login or authenticate when the authenticator app is unavailable.
+
+- **Authentication**: `twoFactorToken` in body or Session Cookie
+- **Request Body**:
+```json
+{
+  "code": "A1B2-C3D4",
+  "twoFactorToken": "optional-pending-2fa-jwt"
+}
+```
+- **Response**: `200 OK`
+
+### `POST /api/auth/2fa/recovery/regenerate` (alias: `POST /api/2fa/recovery/regenerate`)
+Verifies a current 6-digit TOTP code and regenerates 10 fresh single-use emergency recovery codes (replacing unused prior codes).
+
+- **Authentication**: Session Cookie required
+- **Request Body**: `{ "code": "123456" }`
+- **Response**: `200 OK`
+
+### `POST /api/auth/2fa/disable` (alias: `POST /api/2fa/disable`)
 Disables Two-Factor Authentication after verifying a valid 6-digit TOTP code or unused recovery code.
 
 - **Authentication**: Session Cookie required
@@ -339,5 +373,11 @@ Returns list of active sessions for the authenticated user, indicating `isCurren
 ### `DELETE /api/security/sessions/:id`
 Revokes an active session. Enforces strict user isolation: attempting to delete another user's session returns `403 FORBIDDEN`.
 
+### `DELETE /api/security/sessions`
+Revokes all active sessions for the authenticated user except the current session.
+
 ### `GET /api/security/events`
-Returns user's security audit log entries (`USER_REGISTERED`, `AUTH_LOGIN_SUCCESS`, `VAULT_UPDATED`, `SESSION_REVOKED`).
+Returns user's security audit log entries (`USER_REGISTERED`, `AUTH_LOGIN_SUCCESS`, `VAULT_UPDATED`, `VAULT_LOCKED`, `SESSION_REVOKED`, `TWO_FACTOR_ENABLED`, `RECOVERY_CODES_REGENERATED`, etc.).
+
+### `POST /api/security/events/vault-locked`
+Records a `VAULT_LOCKED` security audit event when the client locks the vault manually or via inactivity timeout (`reason`: `'manual' | 'inactivity' | 'tab-hidden'`).

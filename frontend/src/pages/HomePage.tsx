@@ -359,7 +359,7 @@ export const HomePage: React.FC = () => {
               >
                 {[
                   { icon: Lock, label: 'AES-256-GCM' },
-                  { icon: Key, label: 'PBKDF2-SHA-512' },
+                  { icon: Key, label: 'PBKDF2-SHA-256' },
                   { icon: Fingerprint, label: 'Zero-Knowledge' },
                   { icon: CheckCircle, label: 'Open Source' },
                 ].map(({ icon: Icon, label }) => (
@@ -436,7 +436,7 @@ export const HomePage: React.FC = () => {
               </h2>
               <div className="space-y-5">
                 {[
-                  { icon: Key, title: 'PBKDF2-SHA-512', desc: '600,000 iterations to derive your encryption key. Brute-force computationally infeasible.' },
+                  { icon: Key, title: 'PBKDF2-SHA-256', desc: '600,000 iterations (HMAC-SHA-256) to derive your encryption key. Brute-force computationally infeasible.' },
                   { icon: Shield, title: 'Challenge-Response Auth', desc: 'HMAC-based zero-knowledge auth. Your password is never transmitted, not even hashed.' },
                   { icon: Cpu, title: 'Non-Extractable Keys', desc: 'WebCrypto API non-extractable CryptoKey objects. Keys cannot be exported from memory.' },
                   { icon: RefreshCw, title: 'Optimistic Concurrency', desc: 'Version-based vault updates prevent race conditions and stale data overwrites.' },

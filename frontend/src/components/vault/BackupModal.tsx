@@ -101,40 +101,43 @@ export const BackupModal: React.FC<Props> = ({ isOpen, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-vault-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <Card variant="glow" className="max-w-md w-full border-cyan-500/30">
+    <div className="fixed inset-0 z-50 bg-brand-bg/85 backdrop-blur-sm flex items-center justify-center p-4">
+      <Card variant="glow" className="max-w-md w-full border-brand-accent/30">
         <CardHeader className="flex flex-row items-center justify-between pb-3">
           <CardTitle className="text-base flex items-center gap-2">
-            <Shield className="w-4 h-4 text-cyan-400" />
+            <Shield className="w-4 h-4 text-brand-accent" />
             Vault Backup &amp; Portability
           </CardTitle>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-lg focus:outline-none"
+            aria-label="Close backup dialog"
+            className="text-brand-muted hover:text-brand-text p-1 rounded-lg focus:outline-none"
           >
             <X className="w-4 h-4" />
           </button>
         </CardHeader>
 
         {/* Tab Headers */}
-        <div className="flex border-b border-vault-800 text-xs font-semibold px-4">
+        <div className="flex border-b border-brand-border text-xs font-semibold px-4">
           <button
+            type="button"
             onClick={() => setActiveTab('export')}
             className={`py-2 px-3 border-b-2 transition-all flex items-center gap-1.5 ${
               activeTab === 'export'
-                ? 'border-cyan-400 text-cyan-300'
-                : 'border-transparent text-slate-400 hover:text-white'
+                ? 'border-brand-accent text-brand-accent'
+                : 'border-transparent text-brand-muted hover:text-brand-text'
             }`}
           >
             <Download className="w-3.5 h-3.5" />
             <span>Encrypted Export</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('import')}
             className={`py-2 px-3 border-b-2 transition-all flex items-center gap-1.5 ${
               activeTab === 'import'
-                ? 'border-cyan-400 text-cyan-300'
-                : 'border-transparent text-slate-400 hover:text-white'
+                ? 'border-brand-accent text-brand-accent'
+                : 'border-transparent text-brand-muted hover:text-brand-text'
             }`}
           >
             <Upload className="w-3.5 h-3.5" />
@@ -145,7 +148,7 @@ export const BackupModal: React.FC<Props> = ({ isOpen, onClose }) => {
         <CardContent className="pt-4">
           {activeTab === 'export' ? (
             <form onSubmit={handleExport} className="space-y-4">
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-brand-muted leading-relaxed">
                 Exports all {items.length} vault items as a password-protected, AES-256-GCM encrypted backup file.
               </p>
 
@@ -164,7 +167,7 @@ export const BackupModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   type="submit"
                   variant="primary"
                   size="md"
-                  className="w-full font-bold shadow-glow-cyan"
+                  className="w-full font-bold"
                   isLoading={isExporting}
                   leftIcon={<Download className="w-4 h-4" />}
                 >
@@ -174,19 +177,19 @@ export const BackupModal: React.FC<Props> = ({ isOpen, onClose }) => {
             </form>
           ) : (
             <form onSubmit={handleImport} className="space-y-4">
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-brand-muted leading-relaxed">
                 Restore items from an encrypted Vaultify backup (`.vaultify.json`) or CSV export from another password manager.
               </p>
 
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-muted mb-1.5">
                   Select Backup or CSV File
                 </label>
                 <input
                   type="file"
                   accept=".json,.csv"
                   onChange={(e) => setImportFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-vault-850 file:text-cyan-400 file:font-semibold hover:file:bg-vault-800 cursor-pointer"
+                  className="w-full text-xs text-brand-muted file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border file:border-brand-border file:bg-brand-surface file:text-brand-accent file:font-semibold hover:file:bg-brand-card cursor-pointer"
                   required
                 />
               </div>
@@ -207,7 +210,7 @@ export const BackupModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   type="submit"
                   variant="primary"
                   size="md"
-                  className="w-full font-bold shadow-glow-cyan"
+                  className="w-full font-bold"
                   isLoading={isImporting}
                   leftIcon={<Upload className="w-4 h-4" />}
                 >
