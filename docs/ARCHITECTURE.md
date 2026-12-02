@@ -1,92 +1,158 @@
-# Vaultify – System Architecture
+# Vaultify – System Architecture & Trust Boundaries
 
-## 1. High-Level Architecture Overview
+> **Architecture Version:** 2.0 (Phases 1–10 Implemented)  
+> **Trust Model:** Zero-Knowledge Client-Side Cryptography with Blind Cloud Storage
 
-Vaultify is designed as a **Zero-Knowledge Security Architecture** where trust is minimized on the server side and cryptographic control is strictly placed in the user's browser client.
+---
+
+## A. Overall System Architecture
 
 ```mermaid
 flowchart TD
-    subgraph Client ["Client Tier (Browser / React SPA)"]
-        UI[User Interface & Vault Dashboard]
-        CryptoLib["Client Crypto Engine (WebCrypto / Argon2id)"]
-        State["In-Memory Ephemeral State (Zustand)"]
-        UI <--> State
-        State <--> CryptoLib
+    subgraph Client ["Client Trust Boundary (User Browser / React SPA)"]
+        UI[React 18 UI & Security Dashboard]
+        VaultState["Volatile Memory Store (Zustand — No Persistence)"]
+        KeyMgr["EphemeralKeyManager (Non-extractable CryptoKey)"]
+        Crypto["Web Crypto Engine (PBKDF2-SHA256 + AES-256-GCM)"]
+        UI <--> VaultState
+        VaultState <--> Crypto
+        Crypto <--> KeyMgr
     end
 
-    subgraph Network ["Transport Security"]
-        TLS["HTTPS / TLS 1.3 Strict Transport Security"]
+    subgraph Network ["Transport Boundary"]
+        TLS["HTTPS / TLS 1.3"]
     end
 
-    subgraph Server ["Server Tier (Node.js / Express / TypeScript)"]
-        Gateway[Security Gateway / Helmet / CORS / Rate Limiter]
-        AuthCtrl[Authentication & Session Controller]
-        VaultCtrl[Encrypted Vault Blob Controller]
-        ORM[Prisma ORM Layer]
-        Gateway --> AuthCtrl
-        Gateway --> VaultCtrl
-        AuthCtrl --> ORM
-        VaultCtrl --> ORM
+    subgraph Server ["Untrusted Backend Boundary (Express / Node.js)"]
+        Security["Helmet CSP/HSTS + Strict CORS + Rate Limiter"]
+        AuthAPI["Auth & Session Service (Challenge-Response + 2FA)"]
+        VaultAPI["Blind Vault Controller (OCC Version Check)"]
+        Prisma["Prisma ORM"]
+        Security --> AuthAPI
+        Security --> VaultAPI
+        AuthAPI --> Prisma
+        VaultAPI --> Prisma
     end
 
-    subgraph Storage ["Database Tier (PostgreSQL)"]
-        DB[(PostgreSQL 16 Engine)]
-        ORM --> DB
+    subgraph Database ["Persistence Boundary (PostgreSQL)"]
+        DB[("PostgreSQL (users, vaults, sessions, recovery_codes, auth_challenges, security_events)")]
+        Prisma --> DB
     end
 
-    CryptoLib -- "Encrypted Blobs Only + Auth Hashes" --> TLS
-    TLS --> Gateway
+    VaultState -- "Ciphertext Envelope + Auth Proof Hash Only" --> TLS
+    TLS --> Security
+```
+
+### Trust Boundary Distinction
+- **Browser Trust Boundary:** Holds the Master Password momentarily during login/unlock, non-extractable `AES-GCM` 256-bit `CryptoKey`, and decrypted vault entries in volatile JavaScript memory only. Cleared on vault lock, tab reload, logout, or inactivity timeout.
+- **Server & Database Boundary (Blind Storage):** Receives and persists only public KDF metadata (`algorithm`, `hash`, `iterations`, `salt`), `AES-256-GCM` ciphertext (`iv`, `ciphertext`, `tag`), AES-encrypted `authVerifier` / `encryptedTotpSecret`, SHA-256 hashed session tokens and recovery codes, and operational security events.
+
+---
+
+## B. Client-Side Encryption Workflow
+
+```mermaid
+flowchart LR
+    MP[Master Password] --> Import["crypto.subtle.importKey (raw, non-extractable)"]
+    Salt["32-byte CSPRNG Salt"] --> EncSalt["SHA-256(Salt || DOMAIN_ENCRYPTION)"]
+    Salt --> AuthSalt["SHA-256(Salt || DOMAIN_AUTHENTICATION)"]
+
+    Import --> PBKDF2_Enc["PBKDF2-HMAC-SHA256 (600,000 iters)"]
+    EncSalt --> PBKDF2_Enc
+    PBKDF2_Enc --> MEK["Master Encryption Key (AES-256-GCM, extractable=false)"]
+
+    Import --> PBKDF2_Auth["PBKDF2-HMAC-SHA256 (600,000 iters)"]
+    AuthSalt --> PBKDF2_Auth
+    PBKDF2_Auth --> MAK["Master Auth Key (256-bit)"]
+    MAK --> ProofHash["SHA-256('vaultify-auth-proof-v1:' || MAK)"]
+
+    VaultJSON["Serialized VaultData JSON"] --> AesGcm["AES-256-GCM Encrypt (Fresh 96-bit IV)"]
+    MEK --> AesGcm
+    AesGcm --> Envelope["{ version, kdf, encryption: { iv, ciphertext, tag } }"]
 ```
 
 ---
 
-## 2. Component Boundaries & Responsibilities
+## C. Authentication Workflow (Domain-Separated Challenge-Response)
 
-### 2.1 Client Application (`frontend/`)
-- **Web Crypto Engine**: Derives keys using Argon2id / PBKDF2-HMAC-SHA256 and encrypts/decrypts using AES-256-GCM.
-- **Ephemeral In-Memory Vault State**: Vault decryption keys never touch `localStorage`, `sessionStorage`, or cookies. Keys exist exclusively in volatile JS memory and are purged on tab close, lock timer expiration, or manual lock.
-- **Strict Input Validation**: Client-side Zod validation mirrors server validation to enforce structural constraints before cryptographic packaging.
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User Browser
+    participant API as Express Backend
+    participant DB as PostgreSQL
 
-### 2.2 API Server (`backend/`)
-- **Blind Relay & Encrypted Storage Engine**: The backend is treated as an untrusted store for encrypted blobs. It cannot inspect secret titles, URLs, usernames, notes, passwords, or tags.
-- **Zero-Knowledge Authenticator**: Authenticates users using a derived `auth_key_hash`. The server verifies proof of password ownership without ever receiving the Master Password.
-- **Defense-in-Depth Middleware**: Enforces Helmet security headers (CSP, HSTS, X-Content-Type-Options), strict CORS isolation, tiered rate limiting (brute-force defense), and cookie security.
+    U->>API: POST /api/auth/challenge { email }
+    API->>DB: Lookup user (or compute deterministic synthetic salt via HMAC)
+    API->>DB: Store single-use 32-byte challenge (2 min TTL)
+    API-->>U: { challenge, authSalt, twoFactorRequired }
 
-### 2.3 Persistence Engine (`prisma/` + PostgreSQL)
-- Stores normalized relational metadata:
-  - Users (UUID, Email, Master Key Salt, Auth Key Hash, Key Derivation Parameters, Account Status).
-  - Devices / Active Sessions.
-  - Encrypted Vault Records (UUID, Encrypted Payload, Nonce/IV, Auth Tag, Version, Sync Timestamp).
-  - Security Audit Logs (IP Hash, Action, Timestamp, User Agent, Result).
+    Note over U: Derive authProofHashHex via PBKDF2(pw, domainAuthSalt)<br/>Compute clientResponse = HMAC-SHA256(authProofHashHex, challenge)
+
+    U->>API: POST /api/auth/login { email, challenge, clientResponse, totpCode? }
+    API->>DB: Atomically claim challenge (updateMany where usedAt IS NULL)
+    API->>DB: Decrypt authVerifier (AUTH_PROTOCOL_SECRET) & verify HMAC timingSafeEqual
+    alt 2FA Enabled & Missing Code
+        API-->>U: 401 + restricted twoFactorToken (cannot access /api/vault)
+    else Verified
+        API->>DB: Create Session (SHA-256(rawToken)) & log AUTH_LOGIN_SUCCESS
+        API-->>U: 200 OK + Set-Cookie: vaultify_session (HttpOnly, Secure in prod)
+    end
+```
 
 ---
 
-## 3. Data Flow: Zero-Knowledge Lifecycle
+## D. Encrypted Cloud Synchronization (Optimistic Concurrency Control)
 
-### 3.1 Registration & Key Derivation
-1. User provides `email` and high-entropy `Master Password`.
-2. Client generates a cryptographically secure random `Master Salt` (32 bytes).
-3. Client runs Key Derivation Function (Argon2id):
-   - Derives a 512-bit master key material.
-   - Splits into:
-     - `Master Encryption Key (MEK)` (256 bits) - stays on client.
-     - `Auth Key` (256 bits) - used for authentication.
-4. Client computes `Auth Key Hash` (SHA-256 of `Auth Key`).
-5. Client sends `{ email, master_salt, auth_key_hash, kdf_params }` to backend.
-6. Backend persists these parameters.
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Store as Zustand VaultStore (Browser)
+    participant API as VaultController (/api/vault)
+    participant DB as PostgreSQL (vaults)
 
-### 3.2 Vault Encryption & Storage
-1. When user saves an item (e.g. login credentials):
-   - Client serializes plaintext JSON payload: `{ title, username, password, url, notes, tags }`.
-   - Client generates a cryptographically random 96-bit (12-byte) initialization vector (IV).
-   - Client encrypts payload using `AES-256-GCM` with the `MEK`.
-   - AES-GCM yields `ciphertext` and `128-bit authentication tag`.
-2. Client sends `{ id, iv, ciphertext, auth_tag, version }` to backend.
-3. Backend stores encrypted record without any visibility into contents.
+    Store->>Store: Mutate item in volatile memory & validate with Zod
+    Store->>Store: Encrypt complete VaultData with fresh 96-bit IV (AES-256-GCM)
+    Store->>API: PUT /api/vault { expectedVersion, encryptedPayload }
+    API->>DB: Compare existingVault.version === expectedVersion
+    alt Version Match
+        API->>DB: Save encryptedBlob & increment version
+        API-->>Store: 200 OK { id, version: N+1, updatedAt }
+    else Version Conflict (Stale Client)
+        API-->>Store: 409 CONFLICT
+        Store->>Store: Preserve local changes in pendingVaultData (Conflict UI)
+    end
+```
 
-### 3.3 Retrieval & Client-Side Decryption
-1. Client fetches user's encrypted items.
-2. For each item, Client calls `AES-256-GCM Decrypt(MEK, IV, ciphertext, auth_tag)`.
-3. If the authentication tag validates, the plaintext is unpacked into volatile memory.
-4. Any tampering or bit-flipping immediately triggers an authentication tag mismatch and fails safe.
+---
 
+## E. Two-Factor Authentication (TOTP & Recovery Codes)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant API as TOTP Controller (/api/2fa)
+    participant DB as PostgreSQL
+
+    B->>API: POST /api/2fa/setup (Authenticated, 2FA currently disabled)
+    API->>API: Generate 20-byte Base32 secret (otplib) + QR DataURL + 10 recovery codes
+    API->>DB: Store AES-256-GCM encrypted TOTP secret & SHA-256 hashed recovery codes
+    API-->>B: { secret, otpAuthUrl, qrCodeDataUrl, recoveryCodes }
+
+    B->>API: POST /api/2fa/verify { code }
+    API->>DB: Verify code & record lastTotpStep (anti-replay)
+    API->>DB: Set twoFactorEnabled = true
+    API-->>B: 200 OK (2FA Activated)
+```
+
+---
+
+## F. Production Deployment Architecture
+
+```mermaid
+flowchart LR
+    User["User Browser (Web Crypto API)"] -->|HTTPS / TLS| Vercel["Vercel Frontend (React SPA + CSP Headers)"]
+    Vercel -->|HTTPS API + Credentials| Render["Render / Railway Backend (Docker / Node.js 20)"]
+    Render -->|TLS PostgreSQL (sslmode=require)| Postgres[("Neon / Supabase PostgreSQL")]
+```

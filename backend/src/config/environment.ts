@@ -14,6 +14,7 @@ const environmentSchema = z.object({
   PORT: z.coerce.number().default(5000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   FRONTEND_URL: z.string().default('http://localhost:5173'),
+  COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
   
   // High-entropy cryptographic secrets
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),

@@ -1,32 +1,32 @@
-# Vaultify – Threat Model
+# Vaultify – Threat Model (STRIDE)
 
-## 1. Scope & Methodology
+## 1. Scope & Trust Boundaries
 
-This threat model applies the **STRIDE** methodology (Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege) against the Vaultify Zero-Knowledge architecture.
+This threat model applies the **STRIDE** methodology against Vaultify's implemented Zero-Knowledge architecture:
 
-### Trust Boundaries
-1. **Untrusted Client Environment**: Hostile extensions, untrusted memory scanners, compromised browser tabs.
-2. **Untrusted Network Transport**: Public Wi-Fi, malicious proxies, rogue DNS, TLS-intercepting appliances.
-3. **Untrusted / Hostile Server & Database Tier**: Rogue backend engineers, malicious cloud hosting employees, leaked database backups, SQL injection attacks.
-
----
-
-## 2. Threat Analysis & Mitigations
-
-| Threat Category | Potential Attack Vector | Impact | Vaultify Mitigation & Architectural Defense |
-|---|---|---|---|
-| **Information Disclosure** | Database exfiltration (e.g. SQL dump or storage snapshot leak) | Critical | **Zero-Knowledge Architecture**: The database contains only AES-256-GCM ciphertexts, random salts, and auth hashes. Even with full DB dumps, secrets cannot be decrypted without the client's Master Password. |
-| **Information Disclosure** | Server memory inspection by cloud provider or root attacker | High | The Master Encryption Key never traverses the network. The backend never handles plaintext secrets. |
-| **Tampering** | Database adversary alters encrypted vault ciphertext | High | **AEAD (AES-256-GCM)**: Modifying a single bit of ciphertext or IV causes GCM tag verification to fail during client decryption. The client rejects altered data and alerts the user. |
-| **Spoofing** | Credential stuffing or brute-force attack on user login | High | **Memory-hard KDF (Argon2id)** client-side, combined with strict backend IP & Account rate limiters (`express-rate-limit`) and audit logging. |
-| **Information Disclosure** | Cross-Site Scripting (XSS) attempting to steal master key | Critical | Strict **Content Security Policy (CSP)**, `HttpOnly` + `SameSite=Strict` cookies, no `eval()`, zero inline scripts, and in-memory key storage (keys are never stored in `localStorage` or `sessionStorage`). |
-| **Denial of Service** | Volumetric API spam or resource starvation | Medium | Layer 7 rate limiting, payload size limits (e.g., maximum 500KB JSON body), and connection pooling in Prisma. |
-| **Elevation of Privilege** | Session hijacking via stolen auth token | High | Ephemeral short-lived access tokens (15 minutes), rotating refresh tokens stored in secure `HttpOnly` cookies, device fingerprint binding, and remote session revocation. |
+1. **Client Browser Trust Boundary:** Holds the plaintext Master Password briefly during unlock, non-extractable `AES-GCM` `CryptoKey`, and decrypted vault records in volatile JS memory only.
+2. **Untrusted Network Transport:** Public networks, proxies, and TLS paths mitigated by strict HTTPS/TLS and HSTS.
+3. **Untrusted Server & Database Boundary:** Express API + PostgreSQL store opaque `AES-256-GCM` ciphertext, public KDF salts, encrypted auth verifiers/TOTP secrets, and hashed session/recovery tokens.
 
 ---
 
-## 3. Assumptions & Out-of-Scope Risks
+## 2. Threat Analysis & Implemented Mitigations
 
-- **Compromised Host / Operating System Keylogger**: If an adversary has kernel-level or ring-3 keylogger access to the client operating system, input strings can be captured before reaching browser memory. Mitigations include virtual keyboards and biometric WebAuthn unlock (planned in future phases).
-- **Physical Device Theft while Unlocked**: Mitigated by configurable idle auto-lock timers that destroy in-memory key instances upon inactivity.
+| Threat Category | Attack Vector | Impact | Implemented Mitigation |
+| --- | --- | --- | --- |
+| **Information Disclosure** | Full PostgreSQL dump or backup exposure | Critical | **Zero-Knowledge Vault Encryption:** Vault records are encrypted locally via `AES-256-GCM` (256-bit non-extractable key derived via `PBKDF2-HMAC-SHA256`, 600,000 iterations, 32-byte salt). Server stores ciphertext only. |
+| **Information Disclosure** | Compromised `authVerifier` enabling vault decryption | High | **Domain Separation:** Encryption and authentication keys use orthogonal SHA-256 domain salts; leaked auth verifiers do not decrypt vault ciphertext. |
+| **Tampering** | Server or DB attacker flips ciphertext/IV bits | High | **AEAD Integrity:** 128-bit GHASH authentication tag verification in `decryptVault` aborts immediately on any altered bit without leaking partial plaintext. |
+| **Spoofing** | Replay of intercepted login challenge or TOTP code | High | Single-use 256-bit challenges (2-min TTL) claimed atomically via `updateMany`, plus TOTP `lastTotpStep` anti-replay enforcement and atomic single-use recovery code consumption. |
+| **Spoofing** | Account existence enumeration via challenge endpoint | Medium | Unknown emails return a deterministic HMAC-SHA256 synthetic salt matching consistent shape. |
+| **Information Disclosure** | XSS attempting to read keys or session cookies | Critical | Helmet & Vercel CSP (`script-src 'self'`, `object-src 'none'`), React JSX escaping, `HttpOnly` session cookies, non-extractable `CryptoKey`, zero `localStorage`/`sessionStorage` secret persistence. |
+| **Denial of Service** | Oversized blobs or credential stuffing floods | Medium | `express.json({ limit: '2mb' })`, `MAX_VAULT_PAYLOAD_BYTES`, and `express-rate-limit` on `/api` and `/api/auth` + `/api/2fa`. |
+| **Elevation of Privilege** | Cross-user vault/session access (IDOR) | High | Every query scopes strictly by authenticated `req.user.id`; cross-user session revoke returns `403`; pending `twoFactorToken` cannot access `/api/vault`. |
 
+---
+
+## 3. Out-of-Scope Risks & Residual Limitations
+
+- **Compromised Client OS / Malicious Browser Extension:** Keyloggers or privileged browser extensions running inside the user's DOM can capture keystrokes or decrypted UI values while unlocked. Mitigated partially by configurable auto-lock (`1–30` min) and immediate lock scrubbing.
+- **Server + `AUTH_PROTOCOL_SECRET` Dual Compromise:** Custom challenge-response requires decrypting `authProofHashHex` during login (see [SECURITY_AUDIT.md](file:///c:/Project/VAULTIFY/docs/SECURITY_AUDIT.md)). Migrating to OPAQUE (RFC 9807) is recommended for future hardening.
+- **Forgotten Master Password:** Cannot be recovered by administrators or emergency 2FA recovery codes (true zero-knowledge design).

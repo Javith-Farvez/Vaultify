@@ -5,11 +5,11 @@ import { sendSuccess } from '../utils/responses.js';
 import { env } from '../config/environment.js';
 import { UnauthorizedError } from '../utils/errors.js';
 
-export const getCookieOptions = (expiresAt: Date) => ({
+export const getCookieOptions = (expiresAt?: Date) => ({
   httpOnly: true,
-  secure: env.NODE_ENV === 'production',
-  sameSite: 'lax' as const,
-  expires: expiresAt,
+  secure: env.NODE_ENV === 'production' || env.COOKIE_SAME_SITE === 'none',
+  sameSite: env.COOKIE_SAME_SITE,
+  ...(expiresAt ? { expires: expiresAt } : {}),
   path: '/',
 });
 
@@ -85,12 +85,7 @@ export class AuthController {
         }
       }
 
-      res.clearCookie(SESSION_COOKIE_NAME, {
-        httpOnly: true,
-        secure: env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        path: '/',
-      });
+      res.clearCookie(SESSION_COOKIE_NAME, getCookieOptions());
 
       sendSuccess(res, null, 200, 'Logged out successfully');
     } catch (err) {
@@ -110,12 +105,7 @@ export class AuthController {
 
       const session = await SessionService.validateSession(rawToken);
       if (!session) {
-        res.clearCookie(SESSION_COOKIE_NAME, {
-          httpOnly: true,
-          secure: env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          path: '/',
-        });
+        res.clearCookie(SESSION_COOKIE_NAME, getCookieOptions());
         throw new UnauthorizedError('Session has expired or is invalid');
       }
 

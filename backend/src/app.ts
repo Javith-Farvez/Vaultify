@@ -10,10 +10,32 @@ import apiRouter from './routes/index.js';
 export const createApp = (): Express => {
   const app = express();
 
-  // Trust proxy in production for reverse proxy TLS and rate limiting
+  // Trust single reverse proxy hop in production (Render / Railway / Nginx) for TLS & rate limiting
   if (env.NODE_ENV === 'production') {
     app.set('trust proxy', 1);
+    app.use((req, res, next) => {
+      if (req.path === '/api/health') {
+        next();
+        return;
+      }
+      const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+      if (!isHttps) {
+        res.status(403).json({
+          success: false,
+          error: {
+            code: 'HTTPS_REQUIRED',
+            message: 'Encrypted HTTPS connection is required in production.',
+          },
+        });
+        return;
+      }
+      next();
+    });
   }
+
+  const allowedOrigins = env.FRONTEND_URL.split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
 
   // 1. Defense-in-Depth Security Headers with Helmet
   app.use(
@@ -24,7 +46,7 @@ export const createApp = (): Express => {
           scriptSrc: ["'self'"],
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'blob:'],
-          connectSrc: ["'self'", env.FRONTEND_URL],
+          connectSrc: ["'self'", ...allowedOrigins],
           fontSrc: ["'self'"],
           objectSrc: ["'none'"],
           mediaSrc: ["'self'"],
@@ -50,7 +72,13 @@ export const createApp = (): Express => {
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || origin === env.FRONTEND_URL || env.NODE_ENV === 'development' || env.NODE_ENV === 'test') {
+        const normalizedOrigin = origin?.replace(/\/+$/, '');
+        if (
+          !normalizedOrigin ||
+          allowedOrigins.includes(normalizedOrigin) ||
+          env.NODE_ENV === 'development' ||
+          env.NODE_ENV === 'test'
+        ) {
           callback(null, true);
         } else {
           callback(new Error('Blocked by CORS policy'));

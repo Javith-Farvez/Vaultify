@@ -120,13 +120,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
               </>
             )}
 
-            <Link
-              to="/crypto-demo"
-              className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-vault-900 hover:bg-vault-850 text-slate-400 hover:text-cyan-400 border border-vault-800 transition-colors"
-              title="Crypto Playground"
-            >
-              <Layers className="w-3.5 h-3.5" />
-            </Link>
+            {import.meta.env.DEV && (
+              <Link
+                to="/crypto-demo"
+                className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-vault-900 hover:bg-vault-850 text-slate-400 hover:text-cyan-400 border border-vault-800 transition-colors"
+                title="Crypto Playground"
+              >
+                <Layers className="w-3.5 h-3.5" />
+              </Link>
+            )}
 
             <a
               href="https://github.com"

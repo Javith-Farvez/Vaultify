@@ -69,14 +69,16 @@ export const AppRoutes: React.FC = () => {
           </PublicLayout>
         }
       />
-      <Route
-        path="/crypto-demo"
-        element={
-          <PublicLayout>
-            <CryptoDemoPage />
-          </PublicLayout>
-        }
-      />
+      {import.meta.env.DEV && (
+        <Route
+          path="/crypto-demo"
+          element={
+            <PublicLayout>
+              <CryptoDemoPage />
+            </PublicLayout>
+          }
+        />
+      )}
 
       {/* Guest-only auth routes */}
       <Route

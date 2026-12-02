@@ -3,11 +3,10 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copy root workspace configs if any or package files
 COPY package*.json ./
 COPY prisma ./prisma/
 
-RUN npm ci
+RUN npm install
 RUN npx prisma generate
 
 COPY tsconfig.json ./
@@ -22,13 +21,13 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-# Install openssl for Prisma runtime
-RUN apk add --no-cache openssl
+# Install openssl for Prisma runtime & wget for container healthcheck
+RUN apk add --no-cache openssl wget
 
 COPY package*.json ./
 COPY prisma ./prisma/
 
-RUN npm ci --only=production
+RUN npm install --omit=dev
 RUN npx prisma generate
 
 COPY --from=builder /app/dist ./dist
@@ -38,5 +37,7 @@ USER node
 
 EXPOSE 5000
 
-CMD ["node", "dist/server.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -qO- http://localhost:5000/api/health || exit 1
 
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/server.js"]
