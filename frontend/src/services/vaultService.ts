@@ -4,6 +4,7 @@ import {
   decryptVault,
   ephemeralKeyManager,
   EncryptedVaultEnvelope,
+  CRYPTO_CONSTANTS,
 } from '../lib/crypto';
 import {
   VaultData,
@@ -289,7 +290,8 @@ export async function saveVault(
 export async function encryptAndSyncVault(
   vaultData: VaultData,
   expectedVersion: number,
-  key?: CryptoKey
+  key?: CryptoKey,
+  kdfSalt?: string | null
 ): Promise<{ version: number; updatedAt: string; envelope: EncryptedVaultEnvelope }> {
   const activeKey = key || ephemeralKeyManager.getKey();
   const parsed = vaultDataSchema.parse(vaultData);
@@ -299,6 +301,16 @@ export async function encryptAndSyncVault(
 
   const payloadToSend = {
     version: envelope.version,
+    ...(kdfSalt
+      ? {
+          kdf: {
+            algorithm: 'PBKDF2',
+            hash: 'SHA-256',
+            iterations: CRYPTO_CONSTANTS.DEFAULT_PBKDF2_ITERATIONS,
+            salt: kdfSalt,
+          },
+        }
+      : {}),
     encryption: {
       algorithm: envelope.algorithm,
       iv: envelope.iv,

@@ -77,7 +77,7 @@ export const RegisterPage: React.FC = () => {
             <Shield className="w-7 h-7 text-brand-accent" />
           </div>
           <h1 className="text-2xl font-display font-extrabold text-brand-text tracking-tight">Create Your Vault</h1>
-          <p className="text-sm text-brand-muted mt-1">AES-256-GCM · PBKDF2-SHA-512 · Zero-Knowledge</p>
+          <p className="text-sm text-brand-muted mt-1">AES-256-GCM · PBKDF2-SHA-256 · Zero-Knowledge</p>
         </div>
 
         <div className="bg-brand-card border border-brand-border rounded-2xl p-6 shadow-card-hover">

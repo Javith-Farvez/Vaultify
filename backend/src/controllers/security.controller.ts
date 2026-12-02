@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { SecurityService } from '../services/security.service.js';
 import { sendSuccess } from '../utils/responses.js';
-import { UnauthorizedError } from '../utils/errors.js';
+import { UnauthorizedError, ValidationError } from '../utils/errors.js';
+import { uuidSchema } from '../validators/common.validator.js';
 
 export class SecurityController {
   /**
@@ -30,7 +31,11 @@ export class SecurityController {
         throw new UnauthorizedError('Authentication required');
       }
       const targetId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-      const result = await SecurityService.revokeUserSession(req.user.id, targetId);
+      const parsedId = uuidSchema.safeParse(targetId);
+      if (!parsedId.success) {
+        throw new ValidationError('Invalid session UUID format');
+      }
+      const result = await SecurityService.revokeUserSession(req.user.id, parsedId.data);
       sendSuccess(res, result, 200, 'Session revoked');
     } catch (err) {
       next(err);

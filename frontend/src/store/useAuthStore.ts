@@ -5,10 +5,12 @@ import {
   deriveAuthenticationCredential,
   deriveEncryptionKey,
   computeChallengeResponse,
+  decryptVault,
   generateSalt,
   bytesToBase64,
   base64ToBytes,
   ephemeralKeyManager,
+  EncryptedVaultEnvelope,
 } from '../lib/crypto';
 
 interface AuthState {
@@ -177,6 +179,35 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const saltBytes = base64ToBytes(saltToUse);
       const mek = await deriveEncryptionKey(masterPassword, saltBytes);
+
+      // Verify derived MEK can actually decrypt the remote vault BEFORE marking unlocked
+      const vaultRes = await api.vault.get();
+      const rawPayload = vaultRes.data?.encryptedPayload;
+      if (
+        rawPayload &&
+        !rawPayload.empty &&
+        (rawPayload.ciphertext || rawPayload.encryption?.ciphertext)
+      ) {
+        const envelope: EncryptedVaultEnvelope = rawPayload.encryption
+          ? {
+              version: rawPayload.version || 1,
+              algorithm: rawPayload.encryption.algorithm || 'AES-256-GCM',
+              iv: rawPayload.encryption.iv,
+              ciphertext: rawPayload.encryption.ciphertext,
+              tag: rawPayload.encryption.tag || '',
+              aad: rawPayload.encryption.aad,
+              encryptedAt: rawPayload.encryptedAt || new Date().toISOString(),
+            }
+          : rawPayload;
+
+        try {
+          await decryptVault(envelope, mek);
+        } catch {
+          ephemeralKeyManager.lockVault();
+          throw new Error('Incorrect Master Password: unable to decrypt vault.');
+        }
+      }
+
       ephemeralKeyManager.setKey(mek);
 
       set({

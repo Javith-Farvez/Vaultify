@@ -176,21 +176,24 @@ export class TotpService {
     if (!user) return false;
 
     if (reauth.challenge && reauth.clientResponse) {
+      const now = new Date();
       const activeChallenge = await prisma.authChallenge.findUnique({
         where: { challenge: reauth.challenge },
       });
-      if (
-        !activeChallenge ||
-        activeChallenge.userId !== user.id ||
-        activeChallenge.usedAt !== null ||
-        new Date() > activeChallenge.expiresAt
-      ) {
+      const claimed = activeChallenge
+        ? await prisma.authChallenge.updateMany({
+            where: {
+              id: activeChallenge.id,
+              userId: user.id,
+              usedAt: null,
+              expiresAt: { gt: now },
+            },
+            data: { usedAt: now },
+          })
+        : { count: 0 };
+      if (!activeChallenge || claimed.count !== 1) {
         return false;
       }
-      await prisma.authChallenge.update({
-        where: { id: activeChallenge.id },
-        data: { usedAt: new Date() },
-      });
 
       const rawVerifier = this.decryptVerifier(user.authVerifier);
       const expected = crypto
@@ -230,10 +233,11 @@ export class TotpService {
     });
     if (!rec) return false;
 
-    await prisma.recoveryCode.update({
-      where: { id: rec.id },
+    const claimed = await prisma.recoveryCode.updateMany({
+      where: { id: rec.id, usedAt: null },
       data: { usedAt: new Date() },
     });
+    if (claimed.count !== 1) return false;
 
     await prisma.securityEvent.create({
       data: {
@@ -253,6 +257,11 @@ export class TotpService {
   public static async setup2FA(userId: string) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new UnauthorizedError('User not found');
+    if (user.twoFactorEnabled) {
+      throw new ValidationError(
+        'Two-Factor Authentication is already enabled. Disable 2FA with reauthentication before setting up a new secret.'
+      );
+    }
 
     const secret = this.generateSecret();
     const encryptedSecret = this.encryptTotpSecret(secret);

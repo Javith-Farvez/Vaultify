@@ -87,7 +87,7 @@ export async function encryptVault(
       {
         name: 'AES-GCM',
         iv: toBufferSource(iv),
-        additionalData: aadBytes ? toBufferSource(aadBytes) : undefined,
+        ...(aadBytes ? { additionalData: toBufferSource(aadBytes) } : {}),
         tagLength: CRYPTO_CONSTANTS.TAG_LENGTH_BITS,
       },
       key,

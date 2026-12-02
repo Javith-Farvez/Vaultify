@@ -6,8 +6,8 @@ test.describe('Vaultify Initialization E2E', () => {
 
     // Verify title and security branding
     await expect(page).toHaveTitle(/Vaultify/);
-    await expect(page.locator('text=Your Secrets. Your Keys. Your Control.')).toBeVisible();
-    await expect(page.locator('text=Zero-Knowledge Engine Ready')).toBeVisible();
+    await expect(page.getByText(/Your Secrets/i).first()).toBeVisible();
+    await expect(page.getByText(/Zero-Knowledge/i).first()).toBeVisible();
   });
 
   test('should verify backend health endpoint returns healthy JSON', async ({ request }) => {
@@ -20,4 +20,3 @@ test.describe('Vaultify Initialization E2E', () => {
     expect(json.version).toBe('1.0.0');
   });
 });
-

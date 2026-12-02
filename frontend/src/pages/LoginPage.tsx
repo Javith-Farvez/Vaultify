@@ -135,9 +135,9 @@ export const LoginPage: React.FC = () => {
                   type="text"
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder="6-digit code"
+                  placeholder="6-digit TOTP or recovery code"
                   autoFocus
-                  maxLength={8}
+                  maxLength={32}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-brand-surface border border-brand-border text-brand-text placeholder:text-brand-muted/50 text-sm focus:outline-none focus:border-brand-accent/60 focus:ring-2 focus:ring-brand-accent/20 transition-all font-mono tracking-widest text-center"
                 />
               </motion.div>

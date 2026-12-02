@@ -41,6 +41,24 @@ const validateEnvironment = () => {
     console.error('❌ Environment validation failed:', JSON.stringify(issues, null, 2));
     throw new Error('Invalid environment configuration');
   }
+  if (parsed.data.NODE_ENV === 'production') {
+    const insecureMarkers = [
+      'change_me',
+      'generate_strong',
+      'test_session_secret',
+      'test_auth_secret',
+      '0123456789abcdef0123456789abcdef',
+    ];
+    for (const secretVal of [
+      parsed.data.SESSION_SECRET,
+      parsed.data.AUTH_PROTOCOL_SECRET,
+      parsed.data.TOTP_ENCRYPTION_KEY,
+    ]) {
+      if (insecureMarkers.some((m) => secretVal.includes(m))) {
+        throw new Error('Insecure placeholder secret detected in production environment');
+      }
+    }
+  }
   return parsed.data;
 };
 

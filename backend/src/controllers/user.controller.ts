@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../config/database.js';
 import { sendSuccess } from '../utils/responses.js';
-import { NotFoundError, UnauthorizedError } from '../utils/errors.js';
+import { NotFoundError, UnauthorizedError, ValidationError } from '../utils/errors.js';
 
 export class UserController {
   /**
@@ -47,9 +47,8 @@ export class UserController {
       }
 
       const { name } = req.body;
-      if (!name || typeof name !== 'string' || name.trim().length < 2) {
-        res.status(400).json({ success: false, error: { message: 'Valid name is required' } });
-        return;
+      if (!name || typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100) {
+        throw new ValidationError('Name must be between 2 and 100 characters');
       }
 
       const updatedUser = await prisma.user.update({

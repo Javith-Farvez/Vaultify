@@ -7,6 +7,7 @@ import {
   VaultSortOption,
 } from '../types';
 import { ephemeralKeyManager } from '../lib/crypto';
+import { useAuthStore } from './useAuthStore';
 import {
   createEmptyVaultData,
   vaultDataToItems,
@@ -231,7 +232,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => {
     });
 
     try {
-      const res = await encryptAndSyncVault(nextVault, vaultVersion);
+      const authSalt = useAuthStore.getState().authSalt;
+      const res = await encryptAndSyncVault(nextVault, vaultVersion, undefined, authSalt);
       set({
         vaultVersion: res.version,
         isSyncing: false,

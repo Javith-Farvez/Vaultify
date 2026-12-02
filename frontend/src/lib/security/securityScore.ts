@@ -154,3 +154,4 @@ export function calculateSecurityScore(
       'This score is a transparent heuristic indicator of vault hygiene, not a guarantee of security.',
   };
 }
+

@@ -28,3 +28,4 @@ router.post(
 router.post('/recovery/regenerate', authRateLimiter, requireAuth, TotpController.regenerateRecovery);
 
 export default router;
+

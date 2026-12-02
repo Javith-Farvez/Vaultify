@@ -11,7 +11,9 @@ import { GeneratorPage } from '../pages/GeneratorPage';
 import { NotesPage } from '../pages/NotesPage';
 import { IdentitiesPage } from '../pages/IdentitiesPage';
 import { CardsPage } from '../pages/CardsPage';
-import { SecurityCenterPage } from '../pages/SecurityCenterPage';
+import { SecurityDashboard } from '../pages/security/SecurityDashboard';
+import { BreachReport } from '../pages/security/BreachReport';
+import { SecurityActivity } from '../pages/security/SecurityActivity';
 import { SettingsPage } from '../pages/SettingsPage';
 import { CryptoDemoPage } from '../pages/CryptoDemoPage';
 import { PublicLayout } from '../layouts/PublicLayout';
@@ -163,7 +165,23 @@ export const AppRoutes: React.FC = () => {
         path="/security"
         element={
           <ProtectedRoute>
-            <SecurityCenterPage />
+            <SecurityDashboard />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/security/breach"
+        element={
+          <ProtectedRoute>
+            <BreachReport />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/security/activity"
+        element={
+          <ProtectedRoute>
+            <SecurityActivity />
           </ProtectedRoute>
         }
       />

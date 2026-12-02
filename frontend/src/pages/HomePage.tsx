@@ -132,7 +132,7 @@ const faqs = [
   },
   {
     q: 'What happens if I forget my master password?',
-    a: 'Because we operate on a true Zero-Knowledge model, we cannot recover your master password. Store your recovery codes securely — they are the only fallback mechanism. This is a feature, not a bug: nobody can unlock your vault without the master password.',
+    a: 'Because we operate on a true Zero-Knowledge model, we cannot recover your master password. Emergency recovery codes restore 2FA access if you lose your authenticator app, not a forgotten master password — nobody can decrypt your vault without your master password.',
   },
   {
     q: 'Is Vaultify open source?',
@@ -144,11 +144,11 @@ const faqs = [
   },
   {
     q: 'What encryption algorithms does Vaultify use?',
-    a: 'Vaultify uses AES-256-GCM for vault encryption, PBKDF2-SHA-512 with 600,000 iterations for key derivation, and HMAC-SHA-256 for zero-knowledge challenge-response authentication.',
+    a: 'Vaultify uses AES-256-GCM for vault encryption, PBKDF2-HMAC-SHA-256 with 600,000 iterations for key derivation, and HMAC-SHA-256 for zero-knowledge challenge-response authentication.',
   },
   {
     q: 'How does Two-Factor Authentication work with Zero-Knowledge?',
-    a: 'Your TOTP secret is encrypted with your master key before storage. Even the TOTP secret is never stored in plaintext on our servers. 2FA adds an additional verification layer without compromising the zero-knowledge guarantee.',
+    a: 'Your TOTP secret is encrypted at rest on the server using AES-256-GCM before storage, and recovery codes are stored only as cryptographic hashes. 2FA adds an extra account login barrier without ever exposing your vault encryption keys.',
   },
 ];
 

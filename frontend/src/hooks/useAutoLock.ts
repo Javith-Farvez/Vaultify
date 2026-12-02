@@ -135,3 +135,4 @@ export function useAutoLock() {
     lockNow,
   };
 }
+

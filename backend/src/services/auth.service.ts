@@ -109,8 +109,12 @@ export class AuthService {
     });
 
     if (!user) {
-      // Generate synthetic salt and challenge to prevent account enumeration timing attacks
-      const syntheticSalt = crypto.randomBytes(32).toString('base64');
+      // Generate deterministic synthetic salt (prevents 2-request existence oracle) and synthetic challenge
+      const syntheticSalt = crypto
+        .createHmac('sha256', env.AUTH_PROTOCOL_SECRET)
+        .update(`synthetic-salt:${email}`)
+        .digest()
+        .toString('base64');
       const syntheticChallenge = crypto.randomBytes(32).toString('hex');
       return {
         challenge: syntheticChallenge,
@@ -155,17 +159,25 @@ export class AuthService {
       throw new UnauthorizedError('Invalid authentication credentials');
     }
 
-    // Retrieve active challenge
+    // Retrieve and atomically claim active challenge (prevents TOCTOU concurrent replay)
+    const now = new Date();
     const activeChallenge = await prisma.authChallenge.findUnique({
       where: { challenge: input.challenge },
     });
 
-    if (
-      !activeChallenge ||
-      activeChallenge.userId !== user.id ||
-      activeChallenge.usedAt !== null ||
-      new Date() > activeChallenge.expiresAt
-    ) {
+    const claimed = activeChallenge
+      ? await prisma.authChallenge.updateMany({
+          where: {
+            id: activeChallenge.id,
+            userId: user.id,
+            usedAt: null,
+            expiresAt: { gt: now },
+          },
+          data: { usedAt: now },
+        })
+      : { count: 0 };
+
+    if (!activeChallenge || claimed.count !== 1) {
       await prisma.securityEvent.create({
         data: {
           userId: user.id,
@@ -175,12 +187,6 @@ export class AuthService {
       });
       throw new UnauthorizedError('Authentication challenge expired or invalid');
     }
-
-    // Mark challenge as used immediately (single-use anti-replay)
-    await prisma.authChallenge.update({
-      where: { id: activeChallenge.id },
-      data: { usedAt: new Date() },
-    });
 
     // Decrypt stored verifier
     let rawVerifier: string;
@@ -325,11 +331,20 @@ export class AuthService {
       throw new UnauthorizedError('Invalid Two-Factor Authentication or Recovery Code');
     }
 
-    // Consume restricted 2FA challenge token (single-use anti-replay)
-    await prisma.authChallenge.update({
-      where: { id: challengeRecord.id },
-      data: { usedAt: new Date() },
+    // Atomically claim restricted 2FA challenge token so concurrent requests cannot double-issue sessions
+    const now = new Date();
+    const claimed = await prisma.authChallenge.updateMany({
+      where: {
+        id: challengeRecord.id,
+        usedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: { usedAt: now },
     });
+
+    if (claimed.count !== 1) {
+      throw new UnauthorizedError('Two-factor authentication challenge expired or invalid');
+    }
 
     await prisma.securityEvent.create({
       data: {

@@ -20,7 +20,10 @@ interface ToastStore {
 export const useToastStore = create<ToastStore>((set) => ({
   toasts: [],
   addToast: (toast) => {
-    const id = Math.random().toString(36).substring(2, 9);
+    const id =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${performance.now()}`;
     const newToast: ToastItem = { ...toast, id, duration: toast.duration ?? 4500 };
 
     set((state) => ({

@@ -100,7 +100,9 @@ function SidebarNav({
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-0.5">
         {NAV_ITEMS.map((item) => {
-          const isActive = location.pathname === item.to;
+          const isActive =
+            location.pathname === item.to ||
+            (item.to === '/security' && location.pathname.startsWith('/security'));
           const Icon = item.icon;
           return (
             <Link

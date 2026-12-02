@@ -31,6 +31,8 @@
   "author": "Vaultify Team",
   "license": "MIT",
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@rollup/wasm-node": "^4.69.1",
     "@types/pg": "^8.23.1",
     "concurrently": "^10.0.7",
     "embedded-postgres": "^19.0.0-beta.20",

@@ -103,14 +103,19 @@ export class AuthController {
    */
   public static async refresh(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const rawToken = req.cookies[SESSION_COOKIE_NAME];
+      const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
       if (!rawToken) {
         throw new UnauthorizedError('No active session token provided');
       }
 
       const session = await SessionService.validateSession(rawToken);
       if (!session) {
-        res.clearCookie(SESSION_COOKIE_NAME);
+        res.clearCookie(SESSION_COOKIE_NAME, {
+          httpOnly: true,
+          secure: env.NODE_ENV === 'production',
+          sameSite: 'lax',
+          path: '/',
+        });
         throw new UnauthorizedError('Session has expired or is invalid');
       }
 
