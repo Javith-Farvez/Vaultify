@@ -169,6 +169,11 @@ export const SecurityDashboard: React.FC = () => {
       value: health.oldPasswords.length,
       color: health.oldPasswords.length > 0 ? 'text-amber-400' : 'text-emerald-400',
     },
+    {
+      label: 'Duplicate Credentials',
+      value: health.duplicateCredentials.length,
+      color: health.duplicateCredentials.length > 0 ? 'text-amber-400' : 'text-emerald-400',
+    },
   ];
 
   return (

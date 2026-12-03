@@ -20,8 +20,10 @@ This threat model applies the **STRIDE** methodology against Vaultify's implemen
 | **Spoofing** | Replay of intercepted login challenge or TOTP code | High | Single-use 256-bit challenges (2-min TTL) claimed atomically via `updateMany`, plus TOTP `lastTotpStep` anti-replay enforcement and atomic single-use recovery code consumption. |
 | **Spoofing** | Account existence enumeration via challenge endpoint | Medium | Unknown emails return a deterministic HMAC-SHA256 synthetic salt matching consistent shape. |
 | **Information Disclosure** | XSS attempting to read keys or session cookies | Critical | Helmet & Vercel CSP (`script-src 'self'`, `object-src 'none'`), React JSX escaping, `HttpOnly` session cookies, non-extractable `CryptoKey`, zero `localStorage`/`sessionStorage` secret persistence. |
-| **Denial of Service** | Oversized blobs or credential stuffing floods | Medium | `express.json({ limit: '2mb' })`, `MAX_VAULT_PAYLOAD_BYTES`, and `express-rate-limit` on `/api` and `/api/auth` + `/api/2fa`. |
-| **Elevation of Privilege** | Cross-user vault/session access (IDOR) | High | Every query scopes strictly by authenticated `req.user.id`; cross-user session revoke returns `403`; pending `twoFactorToken` cannot access `/api/vault`. |
+| **Denial of Service** | Oversized blobs or credential stuffing floods | Medium | `express.json({ limit: '2mb' })`, `MAX_VAULT_PAYLOAD_BYTES`, `MAX_ATTACHMENT_RAW_BYTES` (512 KB / 25 attachments cap), and `express-rate-limit` on `/api`, `/api/auth`, and `/api/2fa`. |
+| **Elevation of Privilege** | Cross-user vault/session/share/attachment access (IDOR) | High | Every query scopes strictly by authenticated `req.user.id` or sender/recipient/owner/contact role; revoked shares & ungranted emergency payloads withhold/scrub ciphertexts on server (`403`). |
+| **Information Disclosure** | Unauthorized early access to Emergency Access vault material | High | Contact must accept invitation; owner must explicitly encrypt & authorize selected items (`CONFIRMED`); server withholds `encryptedPayload` (`403`) until waiting period elapses or owner approves, and notifies owner to cancel unauthorized requests. |
+| **Information Disclosure** | Plaintext credential exposure during CSV migration | Medium | CSV files are parsed strictly in volatile browser memory (`importFromCSV`), never uploaded unencrypted, and UI displays explicit plaintext deletion warnings plus non-destructive duplicate skipping. |
 
 ---
 

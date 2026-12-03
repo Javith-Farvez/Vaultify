@@ -1,7 +1,28 @@
 import { Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
 import prisma from '../config/database.js';
 import { sendSuccess } from '../utils/responses.js';
 import { NotFoundError, UnauthorizedError, ValidationError } from '../utils/errors.js';
+
+export const DEFAULT_NOTIFICATION_PREFS = {
+  newLogin: true,
+  newSession: true,
+  twoFactorChanges: true,
+  sharingEvents: true,
+  emergencyRequests: true,
+  syncFailures: true,
+  weakPasswords: true,
+};
+
+const notificationPrefsSchema = z.object({
+  newLogin: z.boolean().optional(),
+  newSession: z.boolean().optional(),
+  twoFactorChanges: z.boolean().optional(),
+  sharingEvents: z.boolean().optional(),
+  emergencyRequests: z.boolean().optional(),
+  syncFailures: z.boolean().optional(),
+  weakPasswords: z.boolean().optional(),
+});
 
 export class UserController {
   /**
@@ -109,6 +130,83 @@ export class UserController {
         activeSessionsCount,
         lastSecurityEvent,
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/user/notifications/preferences
+   */
+  public static async getNotificationPreferences(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) throw new UnauthorizedError('Authentication required');
+      const user = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { notificationPrefs: true },
+      });
+      if (!user) throw new NotFoundError('User not found');
+
+      let parsed = {};
+      if (user.notificationPrefs) {
+        try {
+          parsed = JSON.parse(user.notificationPrefs);
+        } catch {
+          parsed = {};
+        }
+      }
+      sendSuccess(res, { ...DEFAULT_NOTIFICATION_PREFS, ...parsed }, 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * PUT /api/user/notifications/preferences
+   */
+  public static async updateNotificationPreferences(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) throw new UnauthorizedError('Authentication required');
+      const parsedBody = notificationPrefsSchema.safeParse(req.body);
+      if (!parsedBody.success) {
+        throw new ValidationError('Invalid notification preferences payload');
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { notificationPrefs: true },
+      });
+      if (!user) throw new NotFoundError('User not found');
+
+      let existing = {};
+      if (user.notificationPrefs) {
+        try {
+          existing = JSON.parse(user.notificationPrefs);
+        } catch {
+          existing = {};
+        }
+      }
+
+      const merged = {
+        ...DEFAULT_NOTIFICATION_PREFS,
+        ...existing,
+        ...parsedBody.data,
+      };
+
+      await prisma.user.update({
+        where: { id: req.user.id },
+        data: { notificationPrefs: JSON.stringify(merged) },
+      });
+
+      sendSuccess(res, merged, 200, 'Notification preferences saved');
     } catch (err) {
       next(err);
     }

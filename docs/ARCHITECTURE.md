@@ -1,7 +1,9 @@
 # Vaultify – System Architecture & Trust Boundaries
 
-> **Architecture Version:** 2.0 (Phases 1–10 Implemented)  
+> **Architecture Version:** 3.0 (Phases 1–12 Implemented; Extension Architecture Designed)  
 > **Trust Model:** Zero-Knowledge Client-Side Cryptography with Blind Cloud Storage
+
+> **Browser Extension Readiness:** See [BROWSER_EXTENSION_ARCHITECTURE.md](file:///c:/Project/VAULTIFY/docs/BROWSER_EXTENSION_ARCHITECTURE.md) for the Chromium Manifest V3 design, isolated content-script boundaries, and permission threat model (designed & documented; extension package not yet implemented).
 
 ---
 
@@ -35,7 +37,7 @@ flowchart TD
     end
 
     subgraph Database ["Persistence Boundary (PostgreSQL)"]
-        DB[("PostgreSQL (users, vaults, sessions, recovery_codes, auth_challenges, security_events)")]
+        DB[("PostgreSQL (users, vaults, sessions, recovery_codes, auth_challenges, security_events, credential_shares, emergency_grants, vault_attachments)")]
         Prisma --> DB
     end
 

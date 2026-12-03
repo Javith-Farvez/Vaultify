@@ -13,6 +13,7 @@ import { generateSalt } from './random';
  */
 class EphemeralKeyManager {
   private activeKey: CryptoKey | null = null;
+  private sharingPrivateKey: CryptoKey | null = null;
   private autoLockTimeoutId: any = null;
   private autoLockMinutes = 15;
   private onLockListeners: Set<() => void> = new Set();
@@ -49,10 +50,29 @@ class EphemeralKeyManager {
   }
 
   /**
+   * Stores the decrypted non-extractable ECDH P-256 private key in volatile memory.
+   */
+  public setSharingPrivateKey(key: CryptoKey): void {
+    if (!key || key.type !== 'private') {
+      throw new CryptographicError('Invalid ECDH private CryptoKey');
+    }
+    this.sharingPrivateKey = key;
+  }
+
+  /**
+   * Returns the decrypted ECDH P-256 private key if unlocked and initialized.
+   */
+  public getSharingPrivateKey(): CryptoKey | null {
+    if (!this.activeKey) return null;
+    return this.sharingPrivateKey;
+  }
+
+  /**
    * Securely purges all cryptographic key references from volatile memory.
    */
   public lockVault(): void {
     this.activeKey = null;
+    this.sharingPrivateKey = null;
     if (this.autoLockTimeoutId) {
       clearTimeout(this.autoLockTimeoutId);
       this.autoLockTimeoutId = null;

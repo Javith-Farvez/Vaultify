@@ -10,23 +10,32 @@ datasource db {
 }
 
 model User {
-  id                  String          @id @default(uuid()) @db.Uuid
-  name                String          @db.VarChar(100)
-  email               String          @unique @db.VarChar(255)
-  authVerifier        String          @map("auth_verifier") @db.Text
-  authSalt            String          @map("auth_salt") @db.VarChar(255)
-  twoFactorEnabled    Boolean         @default(false) @map("two_factor_enabled")
-  encryptedTotpSecret String?         @map("encrypted_totp_secret") @db.Text
-  lastTotpStep        Int?            @map("last_totp_step")
-  createdAt           DateTime        @default(now()) @map("created_at")
-  updatedAt           DateTime        @updatedAt @map("updated_at")
+  id                     String          @id @default(uuid()) @db.Uuid
+  name                   String          @db.VarChar(100)
+  email                  String          @unique @db.VarChar(255)
+  authVerifier           String          @map("auth_verifier") @db.Text
+  authSalt               String          @map("auth_salt") @db.VarChar(255)
+  twoFactorEnabled       Boolean         @default(false) @map("two_factor_enabled")
+  encryptedTotpSecret    String?         @map("encrypted_totp_secret") @db.Text
+  lastTotpStep           Int?            @map("last_totp_step")
+  ecdhPublicKey          String?         @map("ecdh_public_key") @db.Text
+  encryptedEcdhPrivateKey String?        @map("encrypted_ecdh_private_key") @db.Text
+  keyFingerprint         String?         @map("key_fingerprint") @db.VarChar(64)
+  notificationPrefs      String?         @map("notification_prefs") @db.Text
+  createdAt              DateTime        @default(now()) @map("created_at")
+  updatedAt              DateTime        @updatedAt @map("updated_at")
 
   // Relationships
-  vaults              Vault[]
-  sessions            Session[]
-  securityEvents      SecurityEvent[]
-  recoveryCodes       RecoveryCode[]
-  authChallenges      AuthChallenge[]
+  vaults                 Vault[]
+  sessions               Session[]
+  securityEvents         SecurityEvent[]
+  recoveryCodes          RecoveryCode[]
+  authChallenges         AuthChallenge[]
+  sentShares             CredentialShare[] @relation("SentShares")
+  receivedShares         CredentialShare[] @relation("ReceivedShares")
+  emergencyGrantsOwned   EmergencyGrant[]  @relation("OwnedEmergencyGrants")
+  emergencyGrantsReceived EmergencyGrant[] @relation("ReceivedEmergencyGrants")
+  attachments            VaultAttachment[]
 
   @@index([email])
   @@map("users")
@@ -104,4 +113,73 @@ model AuthChallenge {
   @@index([userId])
   @@index([challenge])
   @@map("auth_challenges")
+}
+
+model CredentialShare {
+  id                 String    @id @default(uuid()) @db.Uuid
+  senderId           String    @map("sender_id") @db.Uuid
+  recipientId        String    @map("recipient_id") @db.Uuid
+  vaultItemId        String    @map("vault_item_id") @db.VarChar(120)
+  ephemeralPublicKey String    @map("ephemeral_public_key") @db.Text
+  hkdfSalt           String    @map("hkdf_salt") @db.VarChar(128)
+  iv                 String    @db.VarChar(64)
+  ciphertext         String    @db.Text
+  shareNonce         String    @map("share_nonce") @db.VarChar(64)
+  senderSummaryBlob  String    @map("sender_summary_blob") @db.Text
+  expiresAt          DateTime? @map("expires_at")
+  revokedAt          DateTime? @map("revoked_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  sender    User @relation("SentShares", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient User @relation("ReceivedShares", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([senderId])
+  @@index([recipientId])
+  @@index([expiresAt])
+  @@map("credential_shares")
+}
+
+model EmergencyGrant {
+  id                   String    @id @default(uuid()) @db.Uuid
+  ownerId              String    @map("owner_id") @db.Uuid
+  contactId            String    @map("contact_id") @db.Uuid
+  waitingPeriodSeconds Int       @map("waiting_period_seconds")
+  status               String    @default("PENDING_ACCEPTANCE") @db.VarChar(32)
+  authorizedItemCount  Int       @default(0) @map("authorized_item_count")
+  ephemeralPublicKey   String?   @map("ephemeral_public_key") @db.Text
+  hkdfSalt             String?   @map("hkdf_salt") @db.VarChar(128)
+  iv                   String?   @db.VarChar(64)
+  grantNonce           String?   @map("grant_nonce") @db.VarChar(64)
+  encryptedPayload     String?   @map("encrypted_payload") @db.Text
+  requestedAt          DateTime? @map("requested_at")
+  unlocksAt            DateTime? @map("unlocks_at")
+  grantedAt            DateTime? @map("granted_at")
+  revokedAt            DateTime? @map("revoked_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  owner   User @relation("OwnedEmergencyGrants", fields: [ownerId], references: [id], onDelete: Cascade)
+  contact User @relation("ReceivedEmergencyGrants", fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@index([contactId])
+  @@index([status])
+  @@map("emergency_grants")
+}
+
+model VaultAttachment {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  vaultItemId        String   @map("vault_item_id") @db.VarChar(120)
+  encryptedMetadata  String   @map("encrypted_metadata") @db.Text
+  ciphertextBlob     String   @map("ciphertext_blob") @db.Text
+  iv                 String   @db.VarChar(64)
+  encryptedSizeBytes Int      @map("encrypted_size_bytes")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([vaultItemId])
+  @@map("vault_attachments")
 }

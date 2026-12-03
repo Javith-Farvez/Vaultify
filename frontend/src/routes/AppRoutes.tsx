@@ -16,6 +16,8 @@ const GeneratorPage = lazy(() => import('../pages/GeneratorPage').then((m) => ({
 const NotesPage = lazy(() => import('../pages/NotesPage').then((m) => ({ default: m.NotesPage })));
 const IdentitiesPage = lazy(() => import('../pages/IdentitiesPage').then((m) => ({ default: m.IdentitiesPage })));
 const CardsPage = lazy(() => import('../pages/CardsPage').then((m) => ({ default: m.CardsPage })));
+const SharedPage = lazy(() => import('../pages/SharedPage').then((m) => ({ default: m.SharedPage })));
+const EmergencyAccessPage = lazy(() => import('../pages/EmergencyAccessPage').then((m) => ({ default: m.EmergencyAccessPage })));
 const SecurityDashboard = lazy(() => import('../pages/security/SecurityDashboard').then((m) => ({ default: m.SecurityDashboard })));
 const BreachReport = lazy(() => import('../pages/security/BreachReport').then((m) => ({ default: m.BreachReport })));
 const SecurityActivity = lazy(() => import('../pages/security/SecurityActivity').then((m) => ({ default: m.SecurityActivity })));
@@ -168,6 +170,22 @@ export const AppRoutes: React.FC = () => {
         element={
           <ProtectedRoute>
             <CardsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/shared"
+        element={
+          <ProtectedRoute>
+            <SharedPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/emergency"
+        element={
+          <ProtectedRoute>
+            <EmergencyAccessPage />
           </ProtectedRoute>
         }
       />

@@ -12,3 +12,6 @@ export * from './deriveKey';
 export * from './encrypt';
 export * from './decrypt';
 export * from './keyManagement';
+export * from './sharing';
+export * from './attachments';
+export * from './passphrase';

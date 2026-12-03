@@ -120,3 +120,4 @@ Verified via `tests/crypto/cryptoAudit.test.ts` (`38` tests), `frontend/src/lib/
    - Master Password rotation / re-encryption UI is not yet exposed in `SettingsPage`.
    - Local dev database (`vaultify_db`) should run `prisma migrate resolve --applied 20261130192500_phase7_advanced_security` or reset if switching from `db push` to `migrate dev`.
    - `zod@3.x` / `vitest@3.x` advisories documented pending planned major-version upgrade.
+

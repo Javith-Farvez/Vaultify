@@ -381,3 +381,52 @@ Returns user's security audit log entries (`USER_REGISTERED`, `AUTH_LOGIN_SUCCES
 
 ### `POST /api/security/events/vault-locked`
 Records a `VAULT_LOCKED` security audit event when the client locks the vault manually or via inactivity timeout (`reason`: `'manual' | 'inactivity' | 'tab-hidden'`).
+
+---
+
+## 7. Notification Preferences APIs (`/api/user/notifications/preferences`)
+
+- `GET /api/user/notifications/preferences` — Returns user-controlled security notification preferences (`newLogin`, `newSession`, `twoFactorChanges`, `sharingEvents`, `emergencyRequests`, `syncFailures`, `weakPasswords`).
+- `PUT /api/user/notifications/preferences` — Updates notification category toggles cleanly in PostgreSQL.
+
+---
+
+## 8. Zero-Knowledge Password Sharing APIs (`/api/shares`)
+
+All routes require an authenticated session (`vaultify_session`). Server never receives plaintext passwords.
+
+- `GET /api/shares/keys/me` — Returns `{ initialized, ecdhPublicKey, encryptedEcdhPrivateKey, keyFingerprint }`.
+- `PUT /api/shares/keys/me` — Registers or updates the user's ECDH P-256 SPKI public key, MEK-encrypted PKCS#8 private key envelope, and SHA-256 fingerprint.
+- `GET /api/shares/recipient-key?email=<email>` — Looks up an authenticated sharer's target recipient public key & fingerprint (rejects self-lookup and uninitialized recipients).
+- `POST /api/shares` — Stores an ECIES-encrypted credential share (`ephemeralPublicKey`, `hkdfSalt`, `iv`, `ciphertext`, `shareNonce`, `senderSummaryBlob`, `expiresInHours`).
+- `GET /api/shares/sent` — Lists outgoing shares with computed `status` (`active | expired | revoked`).
+- `GET /api/shares/received` — Lists incoming shares; omits/nulls `ciphertext` and key fields when `status` is `expired` or `revoked`.
+- `POST /api/shares/:id/revoke` (alias: `DELETE /api/shares/:id`) — Sender-only revocation (`403` otherwise); marks `revokedAt` and wipes `ciphertext` & `ephemeralPublicKey`.
+
+---
+
+## 9. Emergency Access APIs (`/api/emergency`)
+
+All routes require an authenticated session. Emergency payload remains server-withheld (`403`) until waiting period elapses or owner explicitly approves.
+
+- `POST /api/emergency/invite` — Designates a registered Vaultify contact (`contactEmail`, `waitingPeriodSeconds`).
+- `GET /api/emergency/owned` — Lists grants created by the vault owner.
+- `GET /api/emergency/received` — Lists grants where current user is the designated trusted contact.
+- `POST /api/emergency/grants/:id/accept` — Contact accepts invitation (`PENDING_ACCEPTANCE -> ACCEPTED`; requires contact ECDH public key).
+- `POST /api/emergency/grants/:id/confirm` — Owner encrypts ONLY explicitly selected items for contact's ECDH public key and arms the grant (`ACCEPTED -> CONFIRMED`).
+- `POST /api/emergency/grants/:id/request` — Contact triggers emergency waiting period (`CONFIRMED -> REQUESTED`; logs `EMERGENCY_ACCESS_REQUESTED`).
+- `POST /api/emergency/grants/:id/approve` — Owner grants access immediately (`-> GRANTED`).
+- `POST /api/emergency/grants/:id/reject` — Owner cancels a pending request (`REQUESTED -> CONFIRMED`).
+- `POST /api/emergency/grants/:id/revoke` (alias: `DELETE /api/emergency/grants/:id`) — Owner revokes grant (`-> REVOKED`) and wipes `encryptedPayload`.
+- `GET /api/emergency/grants/:id/payload` — Contact fetches ECIES ciphertext payload strictly when `status === 'GRANTED'` (auto-transitions `REQUESTED -> GRANTED` if `now >= unlocksAt`).
+
+---
+
+## 10. Encrypted File Attachments APIs (`/api/attachments`)
+
+Server stores only AES-256-GCM ciphertext blobs (`ciphertextBlob`), `iv`, `encryptedMetadata`, and `encryptedSizeBytes` (capped at `512 KB` raw / `25` files per user).
+
+- `POST /api/attachments` — Stores a client-encrypted attachment bound to `vaultItemId`.
+- `GET /api/attachments/item/:vaultItemId` — Lists encrypted metadata records for a vault item (omits `ciphertextBlob`).
+- `GET /api/attachments/:id/download` — Owner-only download of encrypted attachment payload (`403` on cross-user access).
+- `DELETE /api/attachments/:id` — Owner-only permanent deletion of attachment record (`403` on cross-user access).

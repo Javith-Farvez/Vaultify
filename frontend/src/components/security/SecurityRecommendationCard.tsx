@@ -42,6 +42,7 @@ const categoryRoutes: Record<string, string> = {
   reused: '/passwords',
   old: '/passwords',
   missing_url: '/passwords',
+  duplicate: '/passwords',
 };
 
 export const SecurityRecommendationCard: React.FC<SecurityRecommendationCardProps> = ({

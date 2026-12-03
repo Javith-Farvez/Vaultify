@@ -31,12 +31,14 @@ Conventional web password managers that perform encryption on the server expose 
 ## 4. Key Features
 
 - **Zero-Knowledge Vault CRUD:** Encrypted Passwords, Secure Notes, Identities, and Credit Cards with search, category filters, tags, favorites, and Zod validation.
-- **Cryptographic Password Generator:** CSPRNG (`crypto.getRandomValues`) generator supporting 8–64 characters, character class toggles, ambiguous character exclusion, and strength scoring.
+- **Zero-Knowledge Password Sharing & Emergency Access:** End-to-end recipient-wrapped credential sharing (Ephemeral `ECDH P-256 + HKDF-SHA-256 + AES-256-GCM`) with configurable expiration and revocation, plus trusted Emergency Access grants with waiting periods and explicit item authorization.
+- **Encrypted File Attachments:** Browser-side per-file AES-256-GCM encryption (`K_file` + AAD metadata binding) with upload progress, download, and deletion (`512 KB` max raw size per file).
+- **Cryptographic Password & Passphrase Generator:** Web Crypto CSPRNG (`crypto.getRandomValues`) generator supporting 8–128 char passwords, 3–10 word passphrases (512-word list), ambiguous character exclusion, transparent entropy scoring, and 30s best-effort clipboard clearing.
+- **Encrypted Backup & Portability:** Versioned AES-256-GCM encrypted `.vaultify.json` backup export/import with SHA-256 envelope integrity checks, RFC 4180 local CSV import with plaintext warnings, and non-destructive duplicate skipping.
 - **Automatic Vault Lock:** Configurable inactivity countdown (`1 / 5 / 10 / 15 / 30` min), immediate manual lock, and volatile key/state clearing.
 - **Two-Factor Authentication (2FA):** `otplib` RFC 6238 TOTP enrollment with QR code generation, step replay protection, and 10 SHA-256 hashed single-use emergency recovery codes.
-- **Security Center & Analytics:** Transparent 0–100 security score, strength/reuse/breach/age Recharts visualizations, prioritized recommendations, session management, and security event timeline.
-- **Have I Been Pwned (k-Anonymity):** Sends only the first 5 characters of a locally computed SHA-1 password hash; unchecked items are never marked safe.
-- **Raw Encrypted Data Inspector:** Fetches actual backend `GET /api/vault` ciphertext, KDF metadata, and IV with copy and JSON export.
+- **Security Center & Notification Preferences:** Transparent 0–100 security score, weak/reused/old/missing-URL/duplicate-credential insights, HIBP k-Anonymity checks, active sessions, user-controlled security notification preferences, and the Raw Encrypted Data Inspector.
+- **Browser Extension Architecture (Designed):** Security architecture and MV3 threat model documented in [BROWSER_EXTENSION_ARCHITECTURE.md](docs/BROWSER_EXTENSION_ARCHITECTURE.md) (extension package not yet built).
 
 ## 5. Zero-Knowledge Architecture
 
@@ -51,6 +53,8 @@ Conventional web password managers that perform encryption on the server expose 
 | Key Derivation (Encryption) | `PBKDF2-HMAC-SHA256`, `600,000` iterations, `32`-byte salt, `DOMAIN_ENCRYPTION` | [`deriveEncryptionKey`](frontend/src/lib/crypto/deriveKey.ts) |
 | Key Derivation (Auth Proof) | `PBKDF2-HMAC-SHA256`, `600,000` iterations, `32`-byte salt, `DOMAIN_AUTHENTICATION` | [`deriveAuthenticationCredential`](frontend/src/lib/crypto/deriveKey.ts) |
 | Symmetric Encryption | `AES-256-GCM` AEAD, fresh `96`-bit CSPRNG IV, `128`-bit authentication tag | [`encryptVault`](frontend/src/lib/crypto/encrypt.ts) / [`decryptVault`](frontend/src/lib/crypto/decrypt.ts) |
+| Recipient Key Exchange & Sharing | Ephemeral `ECDH P-256` + `HKDF-SHA-256` + `AES-256-GCM` (MEK-protected PKCS#8 private key) | [`sharing.ts`](frontend/src/lib/crypto/sharing.ts) |
+| File Attachment Encryption | Per-file CSPRNG `256`-bit key + `96`-bit IV + AAD metadata binding + MEK-wrapped file metadata | [`attachments.ts`](frontend/src/lib/crypto/attachments.ts) |
 | Server Secret Protection | `AES-256-GCM` encryption at rest for `authVerifier` & `encryptedTotpSecret` | [`AuthService`](backend/src/services/auth.service.ts) / [`TotpService`](backend/src/services/totp.service.ts) |
 | Token & Recovery Hashing | `SHA-256` digests for session tokens and single-use recovery codes | [`SessionService`](backend/src/services/session.service.ts) / [`TotpService`](backend/src/services/totp.service.ts) |
 

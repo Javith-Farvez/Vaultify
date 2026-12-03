@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { ephemeralKeyManager } from '../lib/crypto';
 import { useAuthStore } from './useAuthStore';
+import { useNotificationStore } from './useNotificationStore';
 import {
   createEmptyVaultData,
   vaultDataToItems,
@@ -264,6 +265,13 @@ export const useVaultStore = create<VaultStoreState>((set, get) => {
           syncStatus: 'failed',
           pendingVaultData: nextVault,
           error: err?.message || 'Failed to sync encrypted vault',
+        });
+        useNotificationStore.getState().addNotification({
+          dedupeKey: `sync-failed-${Math.floor(Date.now() / 60000)}`,
+          type: 'vault_sync_failed',
+          title: 'Vault Synchronization Failed',
+          message: 'Encrypted vault changes remain queued locally. Check connectivity and click Retry.',
+          severity: 'warning',
         });
       }
       throw err;

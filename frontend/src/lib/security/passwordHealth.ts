@@ -24,7 +24,12 @@ const COMMON_PASSWORDS = new Set([
 ]);
 
 export type HealthIssueSeverity = 'critical' | 'high' | 'medium' | 'low';
-export type HealthIssueCategory = 'weak' | 'reused' | 'old' | 'missing_url';
+export type HealthIssueCategory = 'weak' | 'reused' | 'old' | 'missing_url' | 'duplicate';
+
+export interface DuplicateCredentialGroup {
+  key: string;
+  items: { id: string; title: string; username?: string; url?: string }[];
+}
 
 export interface SecurityRecommendation {
   id: string;
@@ -67,6 +72,7 @@ export interface PasswordHealthReport {
   reusedItemCount: number;
   oldPasswords: OldPasswordDetail[];
   missingWebsiteUrls: MissingUrlDetail[];
+  duplicateCredentials: DuplicateCredentialGroup[];
   averageLength: number;
   averageDiversityScore: number; // 0-4 character classes
   recommendations: SecurityRecommendation[];
@@ -156,6 +162,10 @@ export function analyzePasswordHealth(
   const recommendations: SecurityRecommendation[] = [];
 
   const passwordBuckets = new Map<string, { id: string; title: string; username?: string }[]>();
+  const credentialBuckets = new Map<
+    string,
+    { id: string; title: string; username?: string; url?: string }[]
+  >();
   let totalLength = 0;
   let totalDiversity = 0;
 
@@ -224,6 +234,41 @@ export function analyzePasswordHealth(
         recommendation: `Add a valid https:// URL to "${item.title}" for safer domain verification.`,
       });
     }
+
+    // Track normalized (host, username) pairs locally to spot duplicate credentials
+    const normUser = (item.username || item.email || '').trim().toLowerCase();
+    if (normUser) {
+      let hostKey = item.title.trim().toLowerCase();
+      if (isValidHttpUrl(item.url)) {
+        hostKey = new URL(item.url!.trim()).hostname.toLowerCase();
+      }
+      const credKey = `${hostKey}|${normUser}`;
+      const existingList = credentialBuckets.get(credKey) || [];
+      existingList.push({
+        id: item.id,
+        title: item.title,
+        username: normUser,
+        url: item.url,
+      });
+      credentialBuckets.set(credKey, existingList);
+    }
+  }
+
+  const duplicateCredentials: DuplicateCredentialGroup[] = [];
+  for (const [key, group] of credentialBuckets.entries()) {
+    if (group.length > 1) {
+      duplicateCredentials.push({ key, items: group });
+      recommendations.push({
+        id: `dup-${key}`,
+        itemId: group[0].id,
+        itemTitle: group.map((g) => g.title).join(', '),
+        category: 'duplicate',
+        severity: 'medium',
+        issue: `Duplicate credential entries (${group.length} entries for ${group[0].username})`,
+        recommendation:
+          'Consolidate or remove duplicate login records so updates and password rotations apply cleanly.',
+      });
+    }
   }
 
   const reusedGroups: ReusedPasswordGroup[] = [];
@@ -254,6 +299,7 @@ export function analyzePasswordHealth(
     reusedItemCount,
     oldPasswords,
     missingWebsiteUrls,
+    duplicateCredentials,
     averageLength: totalLogins > 0 ? Math.round(totalLength / totalLogins) : 0,
     averageDiversityScore: totalLogins > 0 ? Number((totalDiversity / totalLogins).toFixed(1)) : 0,
     recommendations,

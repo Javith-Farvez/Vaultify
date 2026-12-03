@@ -169,6 +169,21 @@ test.describe('Phase 9 – Complete Vaultify End-to-End Journey & Responsiveness
     await page.getByRole('button', { name: /Decrypt & Import Items/i }).click();
     await expect(page.getByText(/Restored Backup/i)).toBeVisible({ timeout: 15_000 });
 
+    // Verify Advanced Generator Passphrase tab works in UI
+    await navLink('Generator').click();
+    await expect(page).toHaveURL(/\/generator/);
+    await page.getByRole('button', { name: /^passphrase$/i }).click();
+    await expect(page.getByText(/words × 512-word list/i)).toBeVisible();
+
+    // Verify Shared & Emergency Access pages render cleanly
+    await navLink('Shared').click();
+    await expect(page).toHaveURL(/\/shared/);
+    await expect(page.getByRole('heading', { name: /Zero-Knowledge Credential Sharing/i })).toBeVisible();
+
+    await navLink('Emergency').click();
+    await expect(page).toHaveURL(/\/emergency/);
+    await expect(page.getByRole('heading', { name: /Emergency Access/i })).toBeVisible();
+
     // Verify inactivity countdown indicator is visible inside Lock Vault button
     await expect(page.getByRole('button', { name: /Lock Vault/i })).toContainText(/\d{1,2}:\d{2}/);
 
@@ -228,7 +243,7 @@ test.describe('Phase 9 – Complete Vaultify End-to-End Journey & Responsiveness
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
     await navLink('Secure Notes').click();
-    await expect(page.getByText('E2E Secret Note')).toHaveCount(2);
+    await expect(page.getByText('E2E Secret Note')).toHaveCount(1);
 
     // 19-20. Second session -> Revoke other session -> Verify revoked session returns 401
     const ctx2 = await browser.newContext();

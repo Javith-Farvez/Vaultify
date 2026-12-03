@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
-import { X, Download, Upload, Shield } from 'lucide-react';
+import { X, Download, Upload, Shield, AlertTriangle } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Card, CardHeader, CardTitle, CardContent } from '../ui/Card';
 import { useVaultStore } from '../../store/useVaultStore';
-import { exportEncryptedBackup, importEncryptedBackup, importFromCSV } from '../../lib/crypto/backup';
+import {
+  exportEncryptedBackup,
+  importEncryptedBackup,
+  importFromCSV,
+  deduplicateImportedItems,
+} from '../../lib/crypto/backup';
 import { toast } from '../../store/useToastStore';
 
 interface Props {
@@ -23,6 +28,7 @@ export const BackupModal: React.FC<Props> = ({ isOpen, onClose }) => {
   // Import States
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importPassword, setImportPassword] = useState('');
+  const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [isImporting, setIsImporting] = useState(false);
 
   if (!isOpen) return null;
@@ -66,36 +72,55 @@ export const BackupModal: React.FC<Props> = ({ isOpen, onClose }) => {
     }
 
     setIsImporting(true);
+    let text = '';
     try {
-      const text = await importFile.text();
+      text = await importFile.text();
 
       if (importFile.name.endsWith('.csv')) {
-        // CSV Import
         const parsedRows = importFromCSV(text);
         if (parsedRows.length === 0) {
           throw new Error('No valid credentials recognized in CSV');
         }
-        for (const row of parsedRows) {
+        const { uniqueToImport, skippedDuplicates } = skipDuplicates
+          ? deduplicateImportedItems(items, parsedRows)
+          : { uniqueToImport: parsedRows, skippedDuplicates: 0 };
+
+        for (const row of uniqueToImport) {
           await saveItem(row);
         }
-        toast.success('Import Successful', `Imported and encrypted ${parsedRows.length} items from CSV.`);
+        toast.success(
+          'Import Successful',
+          `Imported & encrypted ${uniqueToImport.length} CSV items${
+            skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicate(s) skipped)` : ''
+          }.`
+        );
       } else {
-        // Encrypted Vaultify JSON Import
         if (!importPassword) {
           throw new Error('Please enter the password used to encrypt this backup');
         }
         const restoredItems = await importEncryptedBackup(text, importPassword);
-        for (const it of restoredItems) {
-          const { id, createdAt, updatedAt, ...rest } = it;
-          await saveItem(rest);
+        const sanitized = restoredItems.map(({ id: _id, createdAt: _c, updatedAt: _u, ...rest }) => rest);
+        const { uniqueToImport, skippedDuplicates } = skipDuplicates
+          ? deduplicateImportedItems(items, sanitized)
+          : { uniqueToImport: sanitized, skippedDuplicates: 0 };
+
+        for (const it of uniqueToImport) {
+          await saveItem(it);
         }
-        toast.success('Restored Backup', `Restored ${restoredItems.length} items from encrypted backup.`);
+        toast.success(
+          'Restored Backup',
+          `Restored ${uniqueToImport.length} items${
+            skippedDuplicates > 0 ? ` (${skippedDuplicates} existing identical item(s) preserved)` : ''
+          }.`
+        );
       }
 
+      setImportPassword('');
       onClose();
     } catch (err: any) {
       toast.error('Import Failed', err.message);
     } finally {
+      text = '';
       setIsImporting(false);
     }
   };
@@ -193,6 +218,25 @@ export const BackupModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   required
                 />
               </div>
+
+              {importFile && importFile.name.endsWith('.csv') && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Plaintext CSV Warning: CSV files store credentials unencrypted. Parsing happens locally only — delete the CSV file from disk after import completes.
+                  </span>
+                </div>
+              )}
+
+              <label className="flex items-center gap-2 text-xs text-brand-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={skipDuplicates}
+                  onChange={(e) => setSkipDuplicates(e.target.checked)}
+                  className="accent-[#43D17D] rounded"
+                />
+                <span>Non-destructive merge (skip identical existing entries)</span>
+              </label>
 
               {importFile && !importFile.name.endsWith('.csv') && (
                 <Input

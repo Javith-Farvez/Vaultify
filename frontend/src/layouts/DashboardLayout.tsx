@@ -25,6 +25,8 @@ import {
   Bell,
   Clock,
   CheckCheck,
+  Share2,
+  UserCheck,
 } from 'lucide-react';
 import { ToastContainer } from '../components/ui/Toast';
 import { useAuthStore } from '../store/useAuthStore';
@@ -32,6 +34,7 @@ import { useVaultStore } from '../store/useVaultStore';
 import { useNotificationStore } from '../store/useNotificationStore';
 import { useAutoLock } from '../hooks/useAutoLock';
 import { analyzePasswordHealth } from '../lib/security/passwordHealth';
+import { api } from '../services/api';
 
 interface NavItem {
   label: string;
@@ -47,6 +50,8 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Secure Notes', icon: StickyNote, to: '/notes' },
   { label: 'Credit Cards', icon: CreditCard, to: '/cards' },
   { label: 'Identities', icon: UserCircle, to: '/identities' },
+  { label: 'Shared', icon: Share2, to: '/shared' },
+  { label: 'Emergency', icon: UserCheck, to: '/emergency' },
   { label: 'Generator', icon: Zap, to: '/generator' },
   { label: 'Security Center', icon: ShieldCheck, to: '/security' },
   { label: 'Settings', icon: Settings, to: '/settings' },
@@ -249,10 +254,66 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
   const location = useLocation();
   const { user, isVaultUnlocked } = useAuthStore();
   const { items } = useVaultStore();
-  const { notifications, addNotification, markAsRead, markAllAsRead } = useNotificationStore();
+  const { notifications, addNotification, setPreferences, markAsRead, markAllAsRead } = useNotificationStore();
   const { formattedCountdown, lockNow } = useAutoLock();
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+
+  // Hydrate notification preferences and ingest recent non-secret security events
+  useEffect(() => {
+    if (!user) return;
+    api.user
+      .getNotificationPreferences?.()
+      .then((res) => {
+        if (res.data) setPreferences(res.data);
+      })
+      .catch(() => {});
+
+    api.security
+      .getEvents?.()
+      .then((res) => {
+        const recent = (res.data || []).slice(0, 8);
+        for (const ev of recent) {
+          if (ev.eventType === 'AUTH_LOGIN_SUCCESS') {
+            addNotification({
+              dedupeKey: `ev-${ev.id}`,
+              type: 'new_login',
+              title: 'New Sign-In Recorded',
+              message: `Authenticated session recorded at ${new Date(ev.timestamp).toLocaleString()}.`,
+              severity: 'info',
+            });
+          } else if (ev.eventType === 'SHARE_RECEIVED') {
+            addNotification({
+              dedupeKey: `ev-${ev.id}`,
+              type: 'share_event',
+              title: 'Encrypted Credential Shared With You',
+              message: 'A Vaultify user shared an encrypted credential with your account.',
+              severity: 'info',
+            });
+          } else if (ev.eventType === 'EMERGENCY_ACCESS_REQUESTED') {
+            addNotification({
+              dedupeKey: `ev-${ev.id}`,
+              type: 'emergency_access',
+              title: 'Emergency Access Requested',
+              message: 'A trusted contact requested emergency vault access. Review immediately.',
+              severity: 'critical',
+            });
+          } else if (
+            ev.eventType === 'TWO_FACTOR_ENABLED' ||
+            ev.eventType === 'TWO_FACTOR_DISABLED'
+          ) {
+            addNotification({
+              dedupeKey: `ev-${ev.id}`,
+              type: 'two_factor_changed',
+              title: 'Two-Factor Authentication Updated',
+              message: `2FA security state changed (${ev.eventType.toLowerCase().replace(/_/g, ' ')}).`,
+              severity: ev.eventType === 'TWO_FACTOR_DISABLED' ? 'warning' : 'info',
+            });
+          }
+        }
+      })
+      .catch(() => {});
+  }, [user, addNotification, setPreferences]);
 
   // Emit non-secret security notifications when vault is unlocked or 2FA is off
   useEffect(() => {

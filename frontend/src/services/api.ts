@@ -172,6 +172,15 @@ export const api = {
         activeSessionsCount: number;
         lastSecurityEvent?: { eventType: string; timestamp: string };
       }>('/user/security'),
+
+    getNotificationPreferences: () =>
+      request<Record<string, boolean>>('/user/notifications/preferences'),
+
+    updateNotificationPreferences: (prefs: Record<string, boolean>) =>
+      request<Record<string, boolean>>('/user/notifications/preferences', {
+        method: 'PUT',
+        body: JSON.stringify(prefs),
+      }),
   },
 
   // Security & Sessions
@@ -194,6 +203,139 @@ export const api = {
       request<{ success: boolean }>('/security/events/vault-locked', {
         method: 'POST',
         body: JSON.stringify({ reason }),
+      }),
+  },
+
+  // Zero-Knowledge Password Sharing & ECDH Key Management
+  shares: {
+    getMyKeys: () =>
+      request<{
+        initialized: boolean;
+        ecdhPublicKey: string | null;
+        encryptedEcdhPrivateKey: string | null;
+        keyFingerprint: string | null;
+      }>('/shares/keys/me'),
+
+    saveMyKeys: (body: {
+      ecdhPublicKey: string;
+      encryptedEcdhPrivateKey: string;
+      keyFingerprint: string;
+    }) =>
+      request<{ ecdhPublicKey: string; keyFingerprint: string }>('/shares/keys/me', {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+
+    getRecipientKey: (email: string) =>
+      request<{
+        id: string;
+        name: string;
+        email: string;
+        ecdhPublicKey: string;
+        keyFingerprint: string | null;
+      }>(`/shares/recipient-key?email=${encodeURIComponent(email)}`),
+
+    create: (body: {
+      recipientEmail: string;
+      vaultItemId: string;
+      ephemeralPublicKey: string;
+      hkdfSalt: string;
+      iv: string;
+      ciphertext: string;
+      shareNonce: string;
+      senderSummaryBlob: string;
+      expiresInHours: number | null;
+    }) => request<any>('/shares', { method: 'POST', body: JSON.stringify(body) }),
+
+    listSent: () => request<any[]>('/shares/sent'),
+    listReceived: () => request<any[]>('/shares/received'),
+    revoke: (id: string) => request<{ id: string; status: string; revokedAt: string }>(`/shares/${id}/revoke`, { method: 'POST' }),
+  },
+
+  // Zero-Knowledge Emergency Access Grants
+  emergency: {
+    invite: (body: { contactEmail: string; waitingPeriodSeconds: number }) =>
+      request<any>('/emergency/invite', { method: 'POST', body: JSON.stringify(body) }),
+    listOwned: () => request<any[]>('/emergency/owned'),
+    listReceived: () => request<any[]>('/emergency/received'),
+    accept: (id: string) => request<any>(`/emergency/grants/${id}/accept`, { method: 'POST' }),
+    confirm: (
+      id: string,
+      body: {
+        authorizedItemCount: number;
+        ephemeralPublicKey: string;
+        hkdfSalt: string;
+        iv: string;
+        encryptedPayload: string;
+        grantNonce: string;
+      }
+    ) => request<any>(`/emergency/grants/${id}/confirm`, { method: 'POST', body: JSON.stringify(body) }),
+    requestAccess: (id: string) =>
+      request<any>(`/emergency/grants/${id}/request`, { method: 'POST' }),
+    approve: (id: string) =>
+      request<any>(`/emergency/grants/${id}/approve`, { method: 'POST' }),
+    reject: (id: string) =>
+      request<any>(`/emergency/grants/${id}/reject`, { method: 'POST' }),
+    revoke: (id: string) =>
+      request<any>(`/emergency/grants/${id}/revoke`, { method: 'POST' }),
+    fetchPayload: (id: string) => request<any>(`/emergency/grants/${id}/payload`),
+  },
+
+  // Encrypted File Attachments (Client-Side AES-256-GCM)
+  attachments: {
+    upload: (
+      body: {
+        vaultItemId: string;
+        encryptedMetadata: string;
+        ciphertextBlob: string;
+        iv: string;
+        encryptedSizeBytes: number;
+      },
+      onProgress?: (percent: number) => void
+    ): Promise<ApiResponse<any>> =>
+      new Promise((resolve, reject) => {
+        if (typeof XMLHttpRequest === 'undefined') {
+          request<any>('/attachments', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          })
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${API_BASE}/attachments`, true);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Content-Type', 'application/json');
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable && onProgress) {
+            onProgress(Math.round((evt.loaded / evt.total) * 100));
+          }
+        };
+        xhr.onload = () => {
+          try {
+            const parsed = JSON.parse(xhr.responseText);
+            if (xhr.status >= 200 && xhr.status < 300 && parsed.success) {
+              resolve(parsed);
+            } else {
+              reject(new Error(parsed.error?.message || `Upload failed (${xhr.status})`));
+            }
+          } catch {
+            reject(new Error(`Upload failed (${xhr.status})`));
+          }
+        };
+        xhr.onerror = () => reject(new Error('Network error during encrypted file upload'));
+        xhr.send(JSON.stringify(body));
+      }),
+
+    listByItem: (vaultItemId: string) =>
+      request<any[]>(`/attachments/item/${encodeURIComponent(vaultItemId)}`),
+
+    download: (id: string) => request<any>(`/attachments/${id}/download`),
+
+    remove: (id: string) =>
+      request<{ id: string; deleted: boolean }>(`/attachments/${id}`, {
+        method: 'DELETE',
       }),
   },
 };

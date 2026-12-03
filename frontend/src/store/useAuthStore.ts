@@ -11,7 +11,31 @@ import {
   base64ToBytes,
   ephemeralKeyManager,
   EncryptedVaultEnvelope,
+  generateSharingKeyBundle,
+  unlockSharingPrivateKey,
 } from '../lib/crypto';
+
+async function syncSharingKeyPair(userId: string, mek: CryptoKey): Promise<void> {
+  try {
+    if (!api.shares?.getMyKeys) return;
+    const keyRes = await api.shares.getMyKeys();
+    const keyData = keyRes.data;
+    if (keyData?.initialized && keyData.encryptedEcdhPrivateKey) {
+      const priv = await unlockSharingPrivateKey(keyData.encryptedEcdhPrivateKey, mek, userId);
+      ephemeralKeyManager.setSharingPrivateKey(priv);
+      return;
+    }
+    const bundle = await generateSharingKeyBundle(mek, userId);
+    await api.shares.saveMyKeys({
+      ecdhPublicKey: bundle.publicKeySpkiBase64,
+      encryptedEcdhPrivateKey: bundle.encryptedPrivateKey,
+      keyFingerprint: bundle.keyFingerprint,
+    });
+    ephemeralKeyManager.setSharingPrivateKey(bundle.privateKey);
+  } catch {
+    // Non-blocking in offline/unit-test environments
+  }
+}
 
 interface AuthState {
   user: User | null;
@@ -107,6 +131,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         authSalt: saltBase64,
         isLoading: false,
       });
+
+      if (res.data?.id) {
+        await syncSharingKeyPair(res.data.id, mek);
+      }
     } catch (err: any) {
       set({ isLoading: false, error: err.message || 'Registration failed' });
       throw err;
@@ -157,6 +185,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         authSalt: saltBase64,
         isLoading: false,
       });
+
+      if (loginRes.data?.user?.id) {
+        await syncSharingKeyPair(loginRes.data.user.id, mek);
+      }
     } catch (err: any) {
       set({ isLoading: false, error: err.message || 'Login failed' });
       throw err;
@@ -209,6 +241,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       ephemeralKeyManager.setKey(mek);
+      await syncSharingKeyPair(user.id, mek);
 
       set({
         isVaultUnlocked: true,

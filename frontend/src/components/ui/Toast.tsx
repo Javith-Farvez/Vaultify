@@ -4,8 +4,9 @@ import { CheckCircle2, AlertTriangle, AlertCircle, Info, X } from 'lucide-react'
 import { useToastStore, ToastType } from '../../store/useToastStore';
 import { cn } from '../../utils/cn';
 
+
 const icons: Record<ToastType, React.ReactNode> = {
-  success: <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />,
+  success: <CheckCircle2 className="w-5 h-5 text-brand-accent shrink-0" />,
   error: <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />,
   warning: <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />,
   info: <Info className="w-5 h-5 text-brand-highlight shrink-0" />,
@@ -57,4 +58,3 @@ export const ToastContainer: React.FC = () => {
     </div>
   );
 };
-

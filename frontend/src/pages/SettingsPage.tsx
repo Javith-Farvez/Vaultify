@@ -27,7 +27,7 @@ import { Loading } from '../components/ui/Loading';
 import { BackupModal } from '../components/vault/BackupModal';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
-import { useNotificationStore } from '../store/useNotificationStore';
+import { useNotificationStore, NotificationPreferences } from '../store/useNotificationStore';
 import { useAutoLock, AUTO_LOCK_OPTIONS, AutoLockMinutes } from '../hooks/useAutoLock';
 import { SessionItem, SecurityEventItem } from '../types';
 import { toast } from '../store/useToastStore';
@@ -36,7 +36,11 @@ type SettingsTab = 'profile' | 'security' | 'appearance' | 'privacy' | 'sessions
 
 export const SettingsPage: React.FC = () => {
   const { user, initAuth, isVaultUnlocked } = useAuthStore();
-  const addNotification = useNotificationStore((s) => s.addNotification);
+  const {
+    addNotification,
+    preferences: notificationPrefs,
+    setPreferences: setNotificationPrefs,
+  } = useNotificationStore();
   const {
     timeoutMinutes: autoLockMinutes,
     setTimeoutMinutes,
@@ -669,6 +673,54 @@ export const SettingsPage: React.FC = () => {
                 </Button>
               </div>
             )}
+          </div>
+
+          {/* Notification Preferences Card */}
+          <div className="p-6 rounded-2xl bg-brand-card border border-brand-border space-y-4">
+            <div>
+              <h2 className="font-display font-semibold text-brand-text flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-brand-accent" />
+                Security Notification Preferences
+              </h2>
+              <p className="text-xs text-brand-muted mt-0.5">
+                Choose which security events trigger in-app alerts. Notifications never include passwords or secret material.
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {(
+                [
+                  ['newLogin', 'New Account Logins'],
+                  ['newSession', 'New Device Sessions'],
+                  ['twoFactorChanges', '2FA Configuration Changes'],
+                  ['sharingEvents', 'Password Sharing Events'],
+                  ['emergencyRequests', 'Emergency Access Requests'],
+                  ['syncFailures', 'Vault Synchronization Failures'],
+                  ['weakPasswords', 'Weak / Reused / Breached Alerts'],
+                ] as Array<[keyof NotificationPreferences, string]>
+              ).map(([prefKey, label]) => (
+                <label
+                  key={prefKey}
+                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-brand-surface border border-brand-border cursor-pointer hover:border-brand-accent/40 text-xs"
+                >
+                  <span className="text-brand-text font-medium">{label}</span>
+                  <input
+                    type="checkbox"
+                    checked={notificationPrefs[prefKey]}
+                    onChange={async (e) => {
+                      const next = { ...notificationPrefs, [prefKey]: e.target.checked };
+                      setNotificationPrefs({ [prefKey]: e.target.checked });
+                      try {
+                        await api.user.updateNotificationPreferences(next);
+                        toast.success('Preferences Saved', `${label} notifications ${e.target.checked ? 'enabled' : 'disabled'}.`);
+                      } catch (err: any) {
+                        toast.error('Save Failed', err.message);
+                      }
+                    }}
+                    className="w-4 h-4 accent-[#43D17D] rounded"
+                  />
+                </label>
+              ))}
+            </div>
           </div>
         </div>
       )}

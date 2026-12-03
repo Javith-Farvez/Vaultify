@@ -170,7 +170,31 @@ Any random byte with a value $\ge \text{limit}$ is rejected and redrawn. Once un
 
 ---
 
-## 8. Security Limitations & Operational Boundaries
+## 8. Phase 12 Cryptographic Extensions (Sharing, Emergency Access, Attachments, Backup Integrity)
+
+### 8.1 Asymmetric Recipient Key Exchange (`ECDH P-256 + HKDF-SHA-256 + AES-256-GCM`)
+- **Identity Keypair:** Each user generates an **ECDH NIST P-256 (`secp256r1`)** keypair (`sharing.ts`).
+  - Public key (`SPKI`, Base64) and SHA-256 `keyFingerprint` are stored on the `User` record for lookup via `/api/shares/recipient-key`.
+  - Private key (`PKCS#8`) is encrypted client-side with the user's **MEK** via `AES-256-GCM` (AAD = `vaultify-ecdh-private-v1:${userId}`), stored encrypted on the server, and unwrapped strictly into non-extractable runtime memory (`extractable: false`) only while unlocked.
+- **ECIES Encryption (`share` & `emergency` domains):**
+  1. Sender generates a fresh **ephemeral ECDH P-256** keypair and derives 256 shared bits against the recipient's public key.
+  2. `HKDF-SHA-256` with a random 16-byte `hkdfSalt` and domain-separated `info = "vaultify-ecies-v1:" + domain + ":" + recipientId` derives an `AES-256-GCM` encryption key.
+  3. Payload is encrypted with a fresh 96-bit IV and AAD = `${domain}:${contextNonce}:${recipientId}`.
+  4. When a share or emergency grant is revoked, the server nulls/clears ciphertext and key fields.
+
+### 8.2 Client-Side Encrypted File Attachments
+- **Key Separation:** Each uploaded file generates a fresh random 256-bit symmetric file key `K_file` and a unique 96-bit IV (`attachments.ts`).
+- **AAD Binding:** Raw file bytes are encrypted with `K_file` + `AES-256-GCM` binding `vaultItemId:fileName:mimeType:originalSizeBytes` in AAD.
+- **Metadata Encryption:** File name, MIME type, original byte length, and `K_file` are encrypted separately under the user's **MEK** into `encryptedMetadata`.
+- **Server-Visible Metadata & Limits:** The server stores only `id`, `userId`, `vaultItemId`, `encryptedSizeBytes`, `iv`, `encryptedMetadata`, `ciphertextBlob`, and `createdAt`. Raw file size is capped at **512 KB** (`524,288 bytes`) per attachment and **25 attachments** per vault.
+
+### 8.3 Backup Integrity & Passphrase Entropy
+- Encrypted backups (`backup.ts`) compute an envelope digest `integritySha256 = SHA-256(version:salt:iterations:iv:ciphertext:tag)` verified prior to key derivation and `AES-256-GCM` decryption (`vaultify-backup-v1`).
+- Passphrase generation (`passphrase.ts`) draws uniformly via CSPRNG rejection sampling over a 512-word list (`9.0 bits/word`).
+
+---
+
+## 9. Security Limitations & Operational Boundaries
 
 While Vaultify's cryptographic architecture provides mathematical guarantees against server compromise and network interception, users must recognize the boundaries of browser-based cryptography:
 

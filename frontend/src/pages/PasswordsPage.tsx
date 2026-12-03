@@ -21,9 +21,12 @@ import {
   ArrowUpDown,
   Tag,
   Calendar,
+  Share2,
 } from 'lucide-react';
 import { useVaultStore } from '../store/useVaultStore';
 import { ItemModal } from '../components/vault/ItemModal';
+import { ShareModal } from '../components/vault/ShareModal';
+import { AttachmentsSection } from '../components/vault/AttachmentsSection';
 import { VaultItem, VaultItemType, VaultSortOption } from '../types';
 import { toast } from '../store/useToastStore';
 import { copyToClipboardWithAutoClear } from '../utils/clipboard';
@@ -134,8 +137,9 @@ const ViewItemModal: React.FC<{
   onClose: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onShare: () => void;
   onToggleFavorite: () => void;
-}> = ({ item, onClose, onEdit, onDelete, onToggleFavorite }) => {
+}> = ({ item, onClose, onEdit, onDelete, onShare, onToggleFavorite }) => {
   const [revealPassword, setRevealPassword] = useState(false);
 
   return (
@@ -288,6 +292,8 @@ const ViewItemModal: React.FC<{
             </span>
             <span>Updated: {new Date(item.updatedAt).toLocaleDateString()}</span>
           </div>
+
+          <AttachmentsSection itemId={item.id} />
         </div>
 
         <div className="flex gap-3 pt-2">
@@ -296,6 +302,12 @@ const ViewItemModal: React.FC<{
             className="flex-1 py-2.5 rounded-xl bg-brand-accent text-brand-bg font-semibold text-sm hover:bg-brand-accentLight transition-colors flex items-center justify-center gap-2"
           >
             <Pencil className="w-4 h-4" /> Edit
+          </button>
+          <button
+            onClick={onShare}
+            className="px-4 py-2.5 rounded-xl border border-brand-border text-brand-text hover:border-brand-accent/40 hover:text-brand-accent text-sm font-medium flex items-center justify-center gap-2 transition-colors"
+          >
+            <Share2 className="w-4 h-4" /> Share
           </button>
           <button
             onClick={onDelete}
@@ -320,6 +332,7 @@ export const PasswordsPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editItem, setEditItem] = useState<VaultItem | null>(null);
   const [viewItem, setViewItem] = useState<VaultItem | null>(null);
+  const [shareItem, setShareItem] = useState<VaultItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<VaultItem | null>(null);
 
   const filtered = useMemo(() => {
@@ -587,6 +600,13 @@ export const PasswordsPage: React.FC = () => {
                     <Star className={`w-3.5 h-3.5 ${item.favorite ? 'fill-current' : ''}`} />
                   </button>
                   <button
+                    onClick={() => setShareItem(item)}
+                    className="p-1.5 rounded-lg text-brand-muted hover:text-brand-accent hover:bg-brand-accent/10 transition-colors"
+                    title="Share securely"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
                     onClick={() => openEdit(item)}
                     className="p-1.5 rounded-lg text-brand-muted hover:text-brand-accent hover:bg-brand-accent/10 transition-colors"
                     title="Edit"
@@ -678,8 +698,21 @@ export const PasswordsPage: React.FC = () => {
             item={viewItem}
             onClose={() => setViewItem(null)}
             onEdit={() => openEdit(viewItem)}
+            onShare={() => {
+              setShareItem(viewItem);
+              setViewItem(null);
+            }}
             onDelete={() => setDeleteTarget(viewItem)}
             onToggleFavorite={() => toggleFavorite(viewItem.id)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {shareItem && (
+          <ShareModal
+            item={shareItem}
+            onClose={() => setShareItem(null)}
           />
         )}
       </AnimatePresence>
