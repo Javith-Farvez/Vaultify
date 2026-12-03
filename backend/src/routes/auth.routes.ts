@@ -8,6 +8,7 @@ import {
   registerSchema,
   challengeRequestSchema,
   loginSchema,
+  changeMasterPasswordSchema,
 } from '../validators/auth.validator.js';
 
 const router = Router();
@@ -50,6 +51,14 @@ router.get(
   '/me',
   requireAuth,
   AuthController.me
+);
+
+router.post(
+  '/change-password',
+  authRateLimiter,
+  requireAuth,
+  validateBody(changeMasterPasswordSchema),
+  AuthController.changePassword
 );
 
 // Two-Factor Authentication (TOTP & Recovery Codes)

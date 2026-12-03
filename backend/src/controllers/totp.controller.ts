@@ -44,13 +44,14 @@ export class TotpController {
           ipAddress
         );
         res.cookie(SESSION_COOKIE_NAME, rawToken, getCookieOptions(expiresAt));
-        const isExtensionClient = req.headers['x-vaultify-client'] === 'browser-extension';
+        const clientType = req.headers['x-vaultify-client'];
+        const isTokenClient = clientType === 'browser-extension' || clientType === 'mobile-app';
         sendSuccess(
           res,
           {
             user,
             session: { id: sessionId, expiresAt: expiresAt.toISOString() },
-            ...(isExtensionClient ? { token: rawToken } : {}),
+            ...(isTokenClient ? { token: rawToken } : {}),
           },
           200,
           '2FA verification successful'
@@ -121,13 +122,14 @@ export class TotpController {
           ipAddress
         );
         res.cookie(SESSION_COOKIE_NAME, rawToken, getCookieOptions(expiresAt));
-        const isExtensionClient = req.headers['x-vaultify-client'] === 'browser-extension';
+        const clientType = req.headers['x-vaultify-client'];
+        const isTokenClient = clientType === 'browser-extension' || clientType === 'mobile-app';
         sendSuccess(
           res,
           {
             user,
             session: { id: sessionId, expiresAt: expiresAt.toISOString() },
-            ...(isExtensionClient ? { token: rawToken } : {}),
+            ...(isTokenClient ? { token: rawToken } : {}),
           },
           200,
           'Recovery code verified'

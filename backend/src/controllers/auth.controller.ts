@@ -55,7 +55,8 @@ export class AuthController {
       // Set HttpOnly session cookie
       res.cookie(SESSION_COOKIE_NAME, rawToken, getCookieOptions(expiresAt));
 
-      const isExtensionClient = req.headers['x-vaultify-client'] === 'browser-extension';
+      const clientType = req.headers['x-vaultify-client'];
+      const isTokenClient = clientType === 'browser-extension' || clientType === 'mobile-app';
 
       sendSuccess(
         res,
@@ -65,7 +66,7 @@ export class AuthController {
             id: sessionId,
             expiresAt: expiresAt.toISOString(),
           },
-          ...(isExtensionClient ? { token: rawToken } : {}),
+          ...(isTokenClient ? { token: rawToken } : {}),
         },
         200,
         'Authentication successful'
@@ -121,7 +122,8 @@ export class AuthController {
       // Rotate session token
       const { rawToken: newToken, expiresAt } = await SessionService.rotateSession(session.id);
       res.cookie(SESSION_COOKIE_NAME, newToken, getCookieOptions(expiresAt));
-      const isExtensionClient = req.headers['x-vaultify-client'] === 'browser-extension';
+      const clientType = req.headers['x-vaultify-client'];
+      const isTokenClient = clientType === 'browser-extension' || clientType === 'mobile-app';
 
       sendSuccess(
         res,
@@ -129,7 +131,7 @@ export class AuthController {
           sessionId: session.id,
           expiresAt: expiresAt.toISOString(),
           user: session.user,
-          ...(isExtensionClient ? { token: newToken } : {}),
+          ...(isTokenClient ? { token: newToken } : {}),
         },
         200,
         'Session rotated successfully'
@@ -148,6 +150,25 @@ export class AuthController {
         throw new UnauthorizedError('Unauthorized');
       }
       sendSuccess(res, req.user, 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/auth/change-password
+   */
+  public static async changePassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+      const data = await AuthService.changeMasterPassword(
+        req.user.id,
+        req.sessionId,
+        req.body
+      );
+      sendSuccess(res, data, 200, 'Master Password updated and vault re-encrypted atomically');
     } catch (err) {
       next(err);
     }

@@ -1,8 +1,13 @@
 import crypto from 'crypto';
 import prisma from '../config/database.js';
 import { env } from '../config/environment.js';
-import { ConflictError, UnauthorizedError } from '../utils/errors.js';
-import { RegisterInput, LoginInput } from '../validators/auth.validator.js';
+import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from '../utils/errors.js';
+import {
+  RegisterInput,
+  LoginInput,
+  ChangeMasterPasswordInput,
+} from '../validators/auth.validator.js';
+import { MAX_VAULT_PAYLOAD_BYTES } from '../validators/vault.validator.js';
 import { TotpService } from './totp.service.js';
 import { logger } from '../utils/logger.js';
 
@@ -360,5 +365,127 @@ export class AuthService {
       email: user.email,
       twoFactorEnabled: user.twoFactorEnabled,
     };
+  }
+
+  /**
+   * Zero-Knowledge Master Password Rotation:
+   * 1. Atomically claims a single-use challenge and verifies current proof via HMAC.
+   * 2. Verifies vault OCC version to prevent concurrent overwrite.
+   * 3. Atomically updates authSalt, authVerifier, encryptedVault, optional ECDH private key,
+   *    and revokes all other active sessions.
+   */
+  public static async changeMasterPassword(
+    userId: string,
+    currentSessionId: string | undefined,
+    input: ChangeMasterPasswordInput
+  ) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundError('User not found');
+
+    const serializedVault = JSON.stringify(input.newEncryptedVault);
+    if (Buffer.byteLength(serializedVault, 'utf8') > MAX_VAULT_PAYLOAD_BYTES) {
+      throw new ValidationError('Encrypted vault payload exceeds maximum allowed size');
+    }
+
+    const now = new Date();
+    const challengeRecord = await prisma.authChallenge.findUnique({
+      where: { challenge: input.challenge },
+    });
+    const claimed = challengeRecord
+      ? await prisma.authChallenge.updateMany({
+          where: {
+            id: challengeRecord.id,
+            userId,
+            usedAt: null,
+            expiresAt: { gt: now },
+          },
+          data: { usedAt: now },
+        })
+      : { count: 0 };
+
+    if (!challengeRecord || claimed.count !== 1) {
+      throw new UnauthorizedError('Authentication challenge expired or invalid');
+    }
+
+    const rawVerifier = this.decryptVerifier(user.authVerifier);
+    const expectedResponse = crypto
+      .createHmac('sha256', rawVerifier)
+      .update(input.challenge)
+      .digest('hex');
+
+    const providedBuf = Buffer.from(input.currentClientResponse, 'utf8');
+    const expectedBuf = Buffer.from(expectedResponse, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      await prisma.securityEvent.create({
+        data: {
+          userId,
+          eventType: 'MASTER_PASSWORD_CHANGE_FAILED',
+          metadata: JSON.stringify({ reason: 'Invalid current password proof' }),
+        },
+      });
+      throw new UnauthorizedError('Current Master Password verification failed');
+    }
+
+    const encryptedNewVerifier = this.encryptVerifier(input.newAuthVerifier);
+
+    const txResult = await prisma.$transaction(async (tx) => {
+      const vault = await tx.vault.findUnique({ where: { userId } });
+      if (!vault) throw new NotFoundError('Vault not found');
+      if (vault.version !== input.expectedVaultVersion) {
+        throw new ConflictError(
+          `Vault version mismatch: expected ${input.expectedVaultVersion}, server is at ${vault.version}`
+        );
+      }
+
+      const updatedVault = await tx.vault.update({
+        where: { userId },
+        data: {
+          encryptedBlob: serializedVault,
+          version: vault.version + 1,
+        },
+        select: { id: true, version: true, updatedAt: true },
+      });
+
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          authSalt: input.newAuthSalt,
+          authVerifier: encryptedNewVerifier,
+          ...(input.newEncryptedEcdhPrivateKey
+            ? { encryptedEcdhPrivateKey: input.newEncryptedEcdhPrivateKey }
+            : {}),
+        },
+      });
+
+      const revoked = await tx.session.deleteMany({
+        where: {
+          userId,
+          ...(currentSessionId ? { id: { not: currentSessionId } } : {}),
+        },
+      });
+
+      await tx.securityEvent.create({
+        data: {
+          userId,
+          eventType: 'MASTER_PASSWORD_CHANGED',
+          metadata: JSON.stringify({
+            revokedOtherSessions: revoked.count,
+            newVaultVersion: updatedVault.version,
+          }),
+        },
+      });
+
+      return {
+        vaultVersion: updatedVault.version,
+        updatedAt: updatedVault.updatedAt,
+        revokedOtherSessions: revoked.count,
+      };
+    });
+
+    logger.security('Master password rotated zero-knowledge', { userId });
+    return txResult;
   }
 }
