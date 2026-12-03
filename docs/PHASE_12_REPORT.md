@@ -88,3 +88,4 @@
 2. **Attachment Storage Scaling:** Attachments are currently capped at `512 KB` raw size in PostgreSQL; supporting multi-megabyte attachments cleanly in production requires streaming object storage (e.g. encrypted S3/R2 presigned chunks).
 3. **Interactive Cross-Account E2E for Sharing & Emergency:** Backend API integration tests (`phase12Sharing.test.ts`, `phase12Emergency.test.ts`) + frontend crypto tests (`sharing.test.ts`) verify multi-user ECIES sharing, waiting periods, cancellations, and revocation; adding a dual-browser Playwright scenario for live multi-user UI sharing/emergency decryption would further expand UI E2E coverage.
 4. **Master Password Rotation UI:** Cryptographic rotation primitives exist, but interactive Master Password change remains planned work.
+

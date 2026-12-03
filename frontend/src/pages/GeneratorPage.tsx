@@ -69,12 +69,12 @@ export const GeneratorPage: React.FC = () => {
         nextMode === 'passphrase'
           ? generatePassphrase(ppOpts)
           : generateSecurePassword(
-              toCryptoOpts(
-                pwOpts.uppercase || pwOpts.lowercase || pwOpts.numbers || pwOpts.symbols
-                  ? pwOpts
-                  : { ...pwOpts, lowercase: true }
-              )
-            );
+            toCryptoOpts(
+              pwOpts.uppercase || pwOpts.lowercase || pwOpts.numbers || pwOpts.symbols
+                ? pwOpts
+                : { ...pwOpts, lowercase: true }
+            )
+          );
       setHistory((prev) => [secret, ...prev].slice(0, 5));
       setSecret(nextVal);
       setCopied(false);
@@ -130,11 +130,10 @@ export const GeneratorPage: React.FC = () => {
                 setMode(m);
                 generateWithMode(m, options, phraseOpts);
               }}
-              className={`px-3 py-1.5 rounded-lg font-semibold capitalize transition-colors ${
-                mode === m
+              className={`px-3 py-1.5 rounded-lg font-semibold capitalize transition-colors ${mode === m
                   ? 'bg-brand-accent text-brand-bg'
                   : 'text-brand-muted hover:text-brand-text'
-              }`}
+                }`}
             >
               {m}
             </button>
@@ -156,11 +155,10 @@ export const GeneratorPage: React.FC = () => {
           <div className="flex flex-col gap-2 shrink-0">
             <button
               onClick={() => copy()}
-              className={`p-2 rounded-xl border transition-all ${
-                copied
+              className={`p-2 rounded-xl border transition-all ${copied
                   ? 'bg-brand-accent/15 border-brand-accent/30 text-brand-accent'
                   : 'bg-brand-surface border-brand-border text-brand-muted hover:border-brand-accent/40 hover:text-brand-accent'
-              }`}
+                }`}
               title="Copy (30s best-effort auto-clear)"
             >
               {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
@@ -301,11 +299,10 @@ export const GeneratorPage: React.FC = () => {
                       key={sep.val}
                       type="button"
                       onClick={() => setPhraseOpt('separator', sep.val)}
-                      className={`px-2 py-1 rounded text-[11px] font-mono ${
-                        phraseOpts.separator === sep.val
+                      className={`px-2 py-1 rounded text-[11px] font-mono ${phraseOpts.separator === sep.val
                           ? 'bg-brand-accent text-brand-bg font-semibold'
                           : 'bg-brand-card border border-brand-border text-brand-muted'
-                      }`}
+                        }`}
                     >
                       {sep.label}
                     </button>

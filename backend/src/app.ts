@@ -33,7 +33,10 @@ export const createApp = (): Express => {
     });
   }
 
-  const allowedOrigins = env.FRONTEND_URL.split(',')
+  const allowedOrigins = [
+    ...env.FRONTEND_URL.split(','),
+    ...env.EXTENSION_ORIGINS.split(','),
+  ]
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
@@ -86,7 +89,7 @@ export const createApp = (): Express => {
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Device-Id'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Device-Id', 'X-Vaultify-Client'],
       exposedHeaders: ['X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'],
       maxAge: 86400,
     })

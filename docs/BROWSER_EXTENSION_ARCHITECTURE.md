@@ -1,74 +1,55 @@
-# Vaultify – Chromium Browser Extension Readiness & Security Architecture
+# Vaultify – Chromium Browser Extension Architecture (Manifest V3)
 
-> **Status:** Architecture Designed & Security-Reviewed (Not Yet Built or Packaged)  
+> **Status:** Implemented & Built Unpacked (`apps/browser-extension/dist`)  
 > **Target Runtime:** Chromium Manifest V3 (Chrome / Edge / Brave)  
-> **Zero-Knowledge Guarantee:** Master Passwords and non-extractable encryption keys remain strictly inside isolated extension contexts and are never exposed to webpage DOM scripts.
+> **Zero-Knowledge Guarantee:** Master Passwords, `extractable: false` MEK, and decrypted credentials remain inside trusted extension worker/popup boundaries and are never written to `localStorage`, `chrome.storage.sync`, or webpage DOM attributes.
 
 ---
 
-## 1. Compatibility Review of Existing Vaultify Architecture
+## 1. Workspace Layout (`apps/browser-extension/`)
 
-1. **Web Crypto Primitives:** Vaultify's core crypto engine (`frontend/src/lib/crypto/`) relies solely on standard `globalThis.crypto.subtle` (`PBKDF2-HMAC-SHA-256`, `AES-256-GCM`, `ECDH P-256`, `HKDF-SHA-256`) and `crypto.getRandomValues`. All of these execute natively inside Chromium Manifest V3 **Service Workers** and **Offscreen Documents**.
-2. **Authentication & Cookie Handling:** Current web sessions use `HttpOnly; SameSite=Lax; Secure` cookies tied to the web origin (`vaultify_session`). For a standalone MV3 extension (`chrome-extension://<id>`), cross-origin requests from a background service worker can either:
-   - Use an explicit, scoped device-bound bearer token issued upon explicit challenge-response login inside the extension popup (hashed with SHA-256 in the `Session` table, separate from browser tab cookies), OR
-   - Bind to `externally_connectable` only from the verified production Vaultify HTTPS origin over authenticated extension messaging.
-   - Using an extension-scoped challenge-response authentication flow inside the extension UI avoids sharing web-tab session state with arbitrary browser origins.
+| Path | Role |
+| --- | --- |
+| `public/manifest.json` | MV3 manifest (`activeTab`, `scripting`, `alarms`, `idle`, `storage`, `clipboardWrite`, strict CSP) |
+| `src/background/index.ts` | Trusted Service Worker holding `activeMek` & decrypted logins in volatile memory only |
+| `src/content/index.ts` | Standalone IIFE content script injected **on-demand** into `frameId: 0` only upon user autofill trigger |
+| `src/lib/crypto.ts` | Zero-duplication alias re-exporting `frontend/src/lib/crypto/` modules (`deriveKey`, `decrypt`, `random`, `passphrase`) |
+| `src/lib/originMatcher.ts` | Strict URL origin validator (`exact_origin` + optional HTTPS-only `same_site_subdomain`) |
+| `src/lib/apiClient.ts` | Challenge-response login, 2FA verify/recovery, Bearer session token requests |
+| `src/lib/storage.ts` | Strictly separates non-secret settings (`chrome.storage.local`) from ephemeral token/salt (`chrome.storage.session`) |
+| `src/popup/PopupApp.tsx` | Compact `380×560` React UI (Auth/Unlock/2FA, Search, Matching Credentials, Autofill, Generator, Lock, Dashboard link) |
+| `src/options/OptionsApp.tsx` | Configures Backend API URL, Dashboard URL, Auto-Lock timeout (`1–30` min), Subdomain toggle, and Log Out |
 
 ---
 
-## 2. Manifest V3 Component Architecture
+## 2. Trust Boundaries & Communication Flow
 
 ```mermaid
-flowchart LR
-    WebPage["Untrusted Website DOM"] <-- "DOM input value only (on explicit user gesture)" --> CS["Content Script (Isolated World)"]
-    CS -- "Typed FillRequest { origin, frameUrl }" --> SW["Extension Background Service Worker (Key & Vault Boundary)"]
-    Popup["Extension Popup UI (React + WebCrypto)"] <--> SW
-    SW -- "HTTPS TLS 1.3 (Challenge-Response + Encrypted Vault Blob)" --> API["Vaultify Backend API"]
+sequenceDiagram
+    autonumber
+    participant User as User (Popup UI)
+    participant SW as Background Service Worker
+    participant API as Vaultify Express API
+    participant CS as Top-Frame Content Script (frameId=0)
+
+    User->>SW: LOGIN / UNLOCK { email, masterPassword }
+    SW->>API: POST /api/auth/challenge { email }
+    API-->>SW: { challenge, authSalt }
+    Note over SW: Derive authProof & HMAC clientResponse<br/>Derive MEK (extractable=false) in RAM only
+    SW->>API: POST /api/auth/login (X-Vaultify-Client: browser-extension)
+    API-->>SW: { user, session, token }
+    SW->>API: GET /api/vault (Authorization: Bearer token)
+    API-->>SW: { encryptedPayload }
+    Note over SW: AES-256-GCM decrypt in worker RAM<br/>Store ONLY token + public salt in chrome.storage.session
+
+    User->>SW: Click Autofill -> FILL_CREDENTIAL { tabId, tabUrl, credentialId }
+    Note over SW: Verify sender.id, !sender.tab, activeTab URL match,<br/>and matchCredentialToTabUrl()
+    SW->>CS: scripting.executeScript(allFrames=false) -> content.js
+    SW->>CS: tabs.sendMessage(VAULTIFY_CS_FILL_FORM { username, password }, frameId=0)
+    Note over CS: Fill visible inputs via native setter & dispatch input/change<br/>NEVER auto-submit or write data-* attributes
 ```
 
-### Trust Boundaries
-1. **Extension Background Service Worker (`background.ts`):**
-   - Holds `ephemeralKeyManager` (non-extractable `CryptoKey` + decrypted vault index) in volatile worker memory only (`chrome.storage.session` is NOT used for plaintext items or raw Master Passwords).
-   - Enforces auto-lock via `chrome.alarms` and `chrome.idle.onStateChanged`.
-   - Performs **origin + eTLD+1 matching** before releasing any single credential to a content script.
-2. **Popup / Side Panel UI (`chrome-extension://<id>/popup.html`):**
-   - Only place where the user ever types their Master Password or views full decrypted items.
-3. **Content Script (`content.ts`):**
-   - Runs in an **Isolated World** (`world: "ISOLATED"`), never injected into `"MAIN"` world.
-   - **Zero Key Access:** Never holds the Master Password, MEK, full decrypted vault, or unrelated credentials. Only receives the **single matched credential** after user gesture (popup click, context menu, or explicit inline badge click) verified for the exact active `sender.tab.id` and `sender.origin`.
-
----
-
-## 3. Protection Against Malicious Websites & Injection
-
-1. **No Webpage Script Access (`window.postMessage` Prohibition):**
-   - Never expose APIs via `window.postMessage`, DOM custom events, or `window.vaultify` globals on arbitrary web pages. Compromised scripts on a webpage cannot spoof extension RPCs because all sensitive calls run over `chrome.runtime.sendMessage` checked against `sender.id === chrome.runtime.id` and `sender.tab?.url`.
-2. **Strict Exact-Origin & Subdomain Guard:**
-   - Autofill rejects HTTP (`http://`) origins (except `localhost` during explicit dev), IP literals mismatches, punycode/IDN homographs (normalized ASCII host comparison), and cross-origin `<iframe>` embeds unless top-frame and iframe origins match!
-3. **XSS / DOM Injection Defense in Content Scripts:**
-   - Use **Closed Shadow DOM** (`element.attachShadow({ mode: 'closed' })`) for any inline autofill overlay, preventing host webpage scripts from reading or clicking extension UI elements (`synthetic MouseEvent` checks via `event.isTrusted === true`).
-   - Escape all strings and avoid `innerHTML` completely inside content scripts.
-4. **Prevent Silent Background Autofill:**
-   - Never auto-populate hidden password inputs (`display: none`, `opacity: 0`, `visibility: hidden`, zero-width rects) or off-screen inputs used by phishing scripts to harvest extra credentials on unrelated forms. Require explicit user selection (`isTrusted` gesture) before filling.
-
----
-
-## 4. Minimal MV3 Permissions & Justification
-
-| Permission | Reason / Justification |
-| --- | --- |
-| `activeTab` | Inspect URL and fill form inside the currently focused tab strictly after explicit user action, avoiding permanent broad `<all_urls>` read access where possible. |
-| `alarms` | Reliable inactivity auto-lock enforcement across Chrome MV3 service worker suspension cycles. |
-| `idle` | Detect OS/browser idle lock state to automatically scrub decrypted vault state. |
-| `clipboardWrite` | Copy username/password/TOTP with scheduled best-effort clipboard clearing. |
-| `storage` | Store non-secret settings (API origin, auto-lock duration, dark theme) — **never** Master Passwords or plaintext items. |
-| `host_permissions` | Scoped tightly to the configured Vaultify backend HTTPS origin (`https://api.vaultify.example/*`) for authenticated sync API calls. Optional `<all_urls>` only if user enables inline password-manager icon detection. |
-
----
-
-## 5. Planned Next Implementation Steps (Not Yet Implemented)
-
-1. Build MV3 package workspace (`extension/`) reusing `frontend/src/lib/crypto/` (compiled via Vite).
-2. Add extension device-token support or origin allowlist endpoint (`CHROME_EXTENSION_ORIGIN`) to `backend/src/app.ts` CORS rules.
-3. Implement Closed Shadow DOM form detector, eTLD+1 matcher, and Playwright Puppeteer/Chromium extension E2E test suite.
-
+### Key Architectural Protections
+1. **Extension Bearer Authentication:** Login sends `X-Vaultify-Client: browser-extension` to obtain a dedicated SHA-256-hashed session token kept in `chrome.storage.session` (browser restart wipes it automatically; standard web SPA continues using `HttpOnly` cookies exclusively).
+2. **Service Worker Suspension Behavior:** If Chromium suspends the MV3 worker while idle, volatile `activeMek` clears naturally from memory. Upon reopening the popup while `chrome.storage.session` still holds `sessionToken`, Vaultify displays the **Vault Locked** screen requiring the Master Password to re-derive `MEK`.
+3. **No Static `<all_urls>` Injection:** Removing permanent content scripts eliminates idle DOM surface across every website and limits page interaction exclusively to explicit user clicks via `activeTab`.

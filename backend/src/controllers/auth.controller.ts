@@ -55,6 +55,8 @@ export class AuthController {
       // Set HttpOnly session cookie
       res.cookie(SESSION_COOKIE_NAME, rawToken, getCookieOptions(expiresAt));
 
+      const isExtensionClient = req.headers['x-vaultify-client'] === 'browser-extension';
+
       sendSuccess(
         res,
         {
@@ -63,6 +65,7 @@ export class AuthController {
             id: sessionId,
             expiresAt: expiresAt.toISOString(),
           },
+          ...(isExtensionClient ? { token: rawToken } : {}),
         },
         200,
         'Authentication successful'
@@ -77,7 +80,10 @@ export class AuthController {
    */
   public static async logout(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const rawToken = req.cookies[SESSION_COOKIE_NAME];
+      let rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+      if (!rawToken && req.headers.authorization?.startsWith('Bearer ')) {
+        rawToken = req.headers.authorization.substring(7);
+      }
       if (rawToken) {
         const session = await SessionService.validateSession(rawToken);
         if (session) {
@@ -98,7 +104,10 @@ export class AuthController {
    */
   public static async refresh(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+      let rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+      if (!rawToken && req.headers.authorization?.startsWith('Bearer ')) {
+        rawToken = req.headers.authorization.substring(7);
+      }
       if (!rawToken) {
         throw new UnauthorizedError('No active session token provided');
       }
@@ -112,6 +121,7 @@ export class AuthController {
       // Rotate session token
       const { rawToken: newToken, expiresAt } = await SessionService.rotateSession(session.id);
       res.cookie(SESSION_COOKIE_NAME, newToken, getCookieOptions(expiresAt));
+      const isExtensionClient = req.headers['x-vaultify-client'] === 'browser-extension';
 
       sendSuccess(
         res,
@@ -119,6 +129,7 @@ export class AuthController {
           sessionId: session.id,
           expiresAt: expiresAt.toISOString(),
           user: session.user,
+          ...(isExtensionClient ? { token: newToken } : {}),
         },
         200,
         'Session rotated successfully'
