@@ -19,7 +19,9 @@ Run via `npm run typecheck --prefix apps/mobile` and `npm test --prefix apps/mob
 - `backend/src/tests/phase14ChangePassword.test.ts`: Verifies real PostgreSQL + Prisma transaction for `POST /api/auth/change-password`, challenge-response auth proof verification, OCC `409 Conflict`, vault version bump, and revocation of other active sessions.
 
 ## 3. Build & Packaging Verification
-- **Metro + Hermes Bytecode Export**: `npx expo export --platform android --output-dir dist-android --clear` compiles all 3,046 Metro modules into Hermes bytecode (`.hbc`) and assets cleanly.
-- **Native Prebuild & Android Gradle**: Validated with `npx expo prebuild --platform android --no-install` and Gradle `assembleDebug`.
-- **Platform Runtime Limits**: iOS Xcode compilation/Simulator and physical Android/iOS device biometric hardware prompts must be executed on target macOS/device hardware.
+- **Metro + Hermes Bytecode Export**: `npx expo export --platform android --output-dir dist-android --clear` and `npx expo export --platform ios --output-dir dist-ios --clear` compile all 3,046 Metro modules into Hermes bytecode (`.hbc`) cleanly.
+- **Native Prebuild & Android Gradle APK**: Validated with `npx expo prebuild --platform android --no-install` and `./gradlew.bat assembleDebug --init-script ../scripts/gradle-repo1-init.gradle --no-daemon --max-workers=1 -Dorg.gradle.internal.http.socketTimeout=120000 -Dorg.gradle.internal.http.connectionTimeout=120000`, producing `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk` (verified with `aapt2 dump badging`).
+- **Platform Runtime Limits**:
+  - Physical Android / Emulator execution (hardware Keystore `SecureStore`, `BiometricPrompt`, `FLAG_SECURE`, live UI journeys) is `NOT TESTED` when no ADB device or AVD emulator is present.
+  - iOS Xcode compilation (`xcodebuild`), Simulator, Face ID / Touch ID, and iOS Keychain runtime are `BLOCKED` on Windows hosts lacking macOS/Xcode.
 

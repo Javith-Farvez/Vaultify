@@ -1,0 +1,25 @@
+// Redirects default repo.maven.apache.org repositories to repo1.maven.org/maven2
+// to avoid Fastly CDN connection resets observed in this network environment.
+def rewriteMavenCentral = { RepositoryHandler repos ->
+    repos.matching { it instanceof MavenArtifactRepository }.all { MavenArtifactRepository repo ->
+        if (repo.url != null && repo.url.toString().contains('repo.maven.apache.org')) {
+            repo.setUrl('https://repo1.maven.org/maven2/')
+        }
+    }
+    repos.maven { url 'https://repo1.maven.org/maven2/' }
+}
+
+gradle.settingsEvaluated { Settings settings ->
+    rewriteMavenCentral(settings.pluginManagement.repositories)
+    if (settings.dependencyResolutionManagement != null) {
+        rewriteMavenCentral(settings.dependencyResolutionManagement.repositories)
+    }
+}
+
+allprojects {
+    buildscript {
+        rewriteMavenCentral(repositories)
+    }
+    rewriteMavenCentral(repositories)
+}
+
