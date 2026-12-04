@@ -17,7 +17,7 @@ interface VaultListViewProps {
   activeTabUrl: string | null;
   matchingCredentials: ExtensionCredential[];
   allCredentials: ExtensionCredential[];
-  onFillCredential: (credentialId: string) => Promise<void>;
+  onFillCredential: (credentialId: string) => Promise<{ filled: boolean; message: string }>;
   onSyncVault: () => Promise<void>;
 }
 
@@ -33,7 +33,7 @@ export const VaultListView: React.FC<VaultListViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [fillingId, setFillingId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const activeOrigin = useMemo(() => {
     if (!activeTabUrl) return null;
@@ -68,10 +68,10 @@ export const VaultListView: React.FC<VaultListViewProps> = ({
     const ok = await copyToClipboardBestEffort(value, 30);
     if (ok) {
       setCopiedId(id);
-      setFeedback(`${label} copied (best-effort clear in 30s)`);
+      setFeedback({ text: `${label} copied (best-effort clear in 30s)` });
       setTimeout(() => setCopiedId(null), 1800);
     } else {
-      setFeedback('Clipboard write denied');
+      setFeedback({ text: 'Clipboard write denied', isError: true });
     }
   };
 
@@ -79,10 +79,13 @@ export const VaultListView: React.FC<VaultListViewProps> = ({
     setFillingId(credentialId);
     setFeedback(null);
     try {
-      await onFillCredential(credentialId);
-      setFeedback('Credentials filled on active tab (never auto-submitted)');
+      const res = await onFillCredential(credentialId);
+      setFeedback({
+        text: res?.message || 'Credentials filled on active tab (never auto-submitted)',
+        isError: res ? !res.filled : false,
+      });
     } catch (err: any) {
-      setFeedback(err.message || 'Autofill blocked');
+      setFeedback({ text: err.message || 'Autofill blocked', isError: true });
     } finally {
       setFillingId(null);
     }
@@ -93,9 +96,9 @@ export const VaultListView: React.FC<VaultListViewProps> = ({
     setFeedback(null);
     try {
       await onSyncVault();
-      setFeedback('Encrypted vault synchronized');
+      setFeedback({ text: 'Encrypted vault synchronized' });
     } catch (err: any) {
-      setFeedback(err.message || 'Sync failed');
+      setFeedback({ text: err.message || 'Sync failed', isError: true });
     } finally {
       setSyncing(false);
     }
@@ -199,8 +202,14 @@ export const VaultListView: React.FC<VaultListViewProps> = ({
       </div>
 
       {feedback && (
-        <div className="mx-3 mb-2 px-2.5 py-1.5 rounded-lg bg-brand-accent/10 border border-brand-accent/30 text-[11px] text-brand-accentLight">
-          {feedback}
+        <div
+          className={`mx-3 mb-2 px-2.5 py-1.5 rounded-lg border text-[11px] ${
+            feedback.isError
+              ? 'bg-red-500/10 border-red-500/40 text-red-300'
+              : 'bg-brand-accent/10 border-brand-accent/30 text-brand-accentLight'
+          }`}
+        >
+          {feedback.text}
         </div>
       )}
 

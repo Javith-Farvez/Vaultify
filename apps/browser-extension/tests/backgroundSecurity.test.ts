@@ -211,6 +211,19 @@ describe('Extension Background Security, Storage, Locking & Messaging', () => {
       { frameId: 0 }
     );
 
+    // Propagates { filled: false, message } when content script blocks nested iframe or missing form
+    mockChrome.sendMessage.mockResolvedValueOnce({
+      filled: false,
+      message: 'No visible login fields found on this page',
+    });
+    const blockedRes = await ctrl.fillCredentialOnTab(
+      10,
+      'https://github.com/login',
+      'cred-gh'
+    );
+    expect(blockedRes.filled).toBe(false);
+    expect(blockedRes.message).toBe('No visible login fields found on this page');
+
     // Mismatched phishing site blocked even if tab navigates
     mockChrome.tabsQuery.mockResolvedValueOnce([
       { id: 10, url: 'https://evil-github.com/login', active: true },

@@ -1,8 +1,8 @@
 # VAULTIFY – Phase 13 Secure Browser Extension Report
 
-> **Date:** 2026-12-03  
-> **Scope:** Chromium Manifest V3 Browser Extension (`apps/browser-extension/`), Backend Bearer Auth Support, Security Tests, Documentation, and Unpacked Packaging  
-> **Chrome Web Store Status:** **NOT PUBLISHED** (awaiting explicit user approval and store policy submission)
+> **Date:** 2026-12-04  
+> **Scope:** Chromium Manifest V3 Browser Extension (`apps/browser-extension/`), Backend Bearer Auth Support, Security Tests, Live Toolbar Popup & Controlled-Site Autofill Verification, and Chrome Web Store Policy Audit  
+> **Chrome Web Store Status:** **NOT READY / NOT PUBLISHED** (explicitly awaiting manual branded Chrome operator toolbar check, production `manifest.json` host config, privacy policy URL, and user approval)
 
 ---
 
@@ -10,75 +10,64 @@
 
 | Category | Status | Evidence / Notes |
 | --- | --- | --- |
-| **Extension Build & Manifest V3 Packaging** | **PASS** | `npm run build --prefix apps/browser-extension` exited `0`; emitted `apps/browser-extension/dist/` (`manifest.json`, `background.js`, standalone IIFE `content.js`, `popup`, `options`, PNG icons). |
-| **Backend Bearer Extension Auth & CORS Support** | **PASS** | `phase13ExtensionAuth.test.ts` + all 8 backend suites (`67` tests) passed after edits. |
-| **Extension Unit & Security Controls (Vitest)** | **PASS** | `apps/browser-extension`: `3` test files, `8` tests passed (strict origin matcher, multiple accounts per site, hidden/iframe/auto-submit autofill blocks, sender rejection, lock/expiry/restart behavior, 30s clipboard clear). |
-| **Live Browser Unpacked MV3 Verification (Edge)** | **PASS** | `tests/e2e/extension.e2e.spec.ts` loaded real unpacked `dist/` in Chromium Edge (`channel: 'msedge'`), verified `background.js` SW, page isolation, `options.html`, live ZK login, vault decryption, search, passphrase generator, lock/wrong-password/unlock, and logout. |
-| **Native OS Toolbar Popup Click Autofill on Live Site** | **NOT TESTED** (`BLOCKED` by headless/tab popup automation) | Playwright opens `chrome-extension://<id>/src/popup/index.html` as a tab rather than OS toolbar popup chrome, making `tabs.query({ active: true })` return the popup tab itself. Live form filling, origin guard, and iframe blocking are verified via `backgroundSecurity.test.ts` and `contentAutofill.test.ts`. Branded `chrome` >=137 also disables `--load-extension` CLI flag, so live automated load ran under `channel: 'msedge'`. |
-| **Chrome Web Store Readiness / Publication** | **NOT TESTED** (`NOT PUBLISHED`) | Extension builds unpacked locally; Web Store privacy policy/listing review has not been submitted. |
+| **Extension Build & Manifest V3 Packaging** | **PASS** | `npm run build --prefix apps/browser-extension` exited `0`; emitted `apps/browser-extension/dist/` (`manifest.json`, `background.js` `16.10 kB`, standalone IIFE `content.js` `2.82 kB`, `popup` `34.70 kB`, `options` `6.84 kB`, PNG icons). |
+| **Popup Autofill Result & Listener Fixes** | **PASS** | Fixed two issues verified during audit: (1) `PopupApp.handleFill` now returns `{ filled, message }` to `VaultListView.tsx` so blocked/missing-field autofill (`filled: false`) displays an error banner (`result.message`) instead of falsely showing a green success banner; (2) `PopupApp.tsx` now removes its `chrome.runtime.onMessage` listener on unmount (`chrome.d.ts` updated). |
+| **Backend Bearer Extension Auth & CORS Support** | **PASS** | `npm run build --prefix backend` + `npm test --prefix backend` (`9` files, `68` tests passed including `phase13ExtensionAuth.test.ts`). |
+| **Extension Unit & Security Controls (Vitest)** | **PASS** | `apps/browser-extension`: `3` test files, `8` tests passed (`originMatcher.test.ts`, `contentAutofill.test.ts`, `backgroundSecurity.test.ts` including `{ filled: false, message }` propagation, strict origin matching, multiple accounts, hidden/iframe/auto-submit blocks, sender rejection, lock/expiry/restart, and 30s clipboard clear). |
+| **Live Chromium Action Toolbar Popup (`chrome.action.openPopup`)** | **PASS** | `tests/e2e/extension.e2e.spec.ts` (`msedge` `158.0.4370.45`, Chromium 158): opened real Action Popup via `chrome.action.openPopup()` over controlled site `http://127.0.0.1:<port>/login.html`, verified ZK login, confirmed minimum-privilege `activeTab` hides `tab.url` without human toolbar click (`Matching Current Site (0)`), verified all 4 decrypted credentials under `All Logins (4)`, zero Master Password/plaintext in `storage.local`/`storage.session`, Search filter, Generator + 512-word passphrase, Lock -> Wrong Master Password -> Unlock, Options page save, and Log Out (`vaultify_ext_session` wiped + backend returns `401`). |
+| **Controlled Test Site Autofill, Multi-Account, Explicit Approval & Iframe Blocking (`dist/content.js`)** | **PASS** | Tested compiled `dist/content.js` in real Chromium DOM on `http://127.0.0.1:<port>`: `/login.html` stayed blank before explicit action, filled `alice_primary` -> switched cleanly to `alice_secondary` with `submitCount === 0`; `/iframe-only.html` returned `filled: false` (`No visible login fields found on this page`) with iframe inputs untouched; calling `content.js` inside nested `<iframe>` (`window !== window.top`) rejected (`iframe`); `/mixed.html` filled top-frame only and left nested iframe empty. |
+| **Physical OS Toolbar Button Click on Branded Google Chrome (`158.0.8127.91`)** | **NOT TESTED** (`BLOCKED` in background terminal) | Branded Google Chrome `158.0.8127.91` disables CLI `--load-extension` (`SW count: 0`), and Windows background terminal automation cannot physically click browser OS toolbar chrome to grant `activeTab` (`tab.url` + `chrome.scripting.executeScript`) directly via UI click. Requires human manual load via `chrome://extensions/` Developer Mode -> **Load unpacked** `apps/browser-extension/dist`. |
+| **Chrome Web Store Readiness & Policy Checks** | **BLOCKED** (pre-publish items open) | Not ready for Chrome Web Store submission until remaining security/policy items in Section 5 are completed. |
 
 ---
 
-## 2. Implemented Functionality (`apps/browser-extension/`)
+## 2. Verified Security & Workflow Controls
 
-1. **Zero-Duplication Crypto Reuse (`src/lib/crypto.ts`):**
-   - Aliases `frontend/src/lib/crypto/` directly (`deriveEncryptionKey`, `deriveAuthenticationCredential`, `computeChallengeResponse`, `decryptVault`, `generateSecurePassword`, `generatePassphrase`, `estimateSecretStrength`).
-2. **Backend Extension Auth Integration (`backend/src/`):**
-   - `AuthController.login`, `AuthController.refresh`, `TotpController.verify`, and `TotpController.verifyRecovery` return `token: rawToken` ONLY when `X-Vaultify-Client: browser-extension` is sent (regular web browser sessions still rely exclusively on `HttpOnly` cookies).
-   - `AuthController.logout` and `AuthController.refresh` accept `Authorization: Bearer <token>` cleanly alongside cookies.
-   - `environment.ts` & `app.ts` support comma-separated `EXTENSION_ORIGINS` and allow `X-Vaultify-Client` header in CORS.
-3. **Background Service Worker (`src/background/index.ts`):**
-   - Holds `activeMek` (`extractable: false`) and `decryptedCredentials` strictly in volatile worker RAM.
-   - Purges keys/credentials immediately on Lock, Logout, `401` expiration, `chrome.alarms` auto-lock (`1–30` min), `chrome.idle` idle/lock state, and `runtime.onStartup`.
-   - Stores ONLY `{ sessionToken, user, authSalt, expiresAt }` inside ephemeral `chrome.storage.session` (wiped automatically on browser exit), and non-secret `{ apiUrl, webAppUrl, autoLockMinutes, allowSubdomainMatch }` inside `chrome.storage.local`.
-4. **Strict Origin Matching (`src/lib/originMatcher.ts`):**
-   - Normalizes via `new URL()`, permits HTTPS (or loopback `localhost`/`127.0.0.1`), defaults to strict `exact_origin` match, rejects loose substring phishing domains (`evil-github.com`, `github.com.attacker.tld`), rejects HTTP downgrades, and supports optional HTTPS same-site subdomains.
-5. **Isolated Top-Frame Autofill (`src/content/index.ts`):**
-   - Bundled as a self-contained IIFE (`2.82 kB`) injected **on-demand** via `chrome.scripting.executeScript({ allFrames: false })` only after explicit user click.
-   - Aborts inside nested iframes (`window !== window.top`), ignores hidden/disabled/honeypot inputs, sets values via native `HTMLInputElement.prototype` descriptor + `input`/`change` events without leaking secrets to DOM attributes, and **never** auto-submits forms.
-6. **Popup & Options UI (`src/popup/PopupApp.tsx`, `src/options/OptionsApp.tsx`):**
-   - Branded `#101713` / `#17221B` / `#43D17D` UI with Connect/Login, 2FA + Recovery Code challenge, Lock Screen (`Unlock Vault` + `Log Out`), Search bar, Matching Current Site + All Logins cards, multiple accounts per site, Show/Hide password, Copy User / Copy Password (30s best-effort auto-clear), explicit Autofill trigger, Password & 512-word Passphrase Generator tab, Lock button, Dashboard link, and Options configuration page.
+1. **Website-Origin Matching (`src/lib/originMatcher.ts` & `background/index.ts`):**
+   - `originMatcher.test.ts` and `backgroundSecurity.test.ts` verify exact scheme + host + port matching (`exact_origin`), HTTPS downgrade rejection, IPv4/port isolation, and rejection of substring lookalike domains (`evil-127.0.0.1.attacker.tld`, `evil-github.com`, `github.com.attacker.tld`).
+2. **Multiple Accounts & Explicit User Approval (`PopupApp.tsx`, `VaultListView.tsx`, `content/index.ts`):**
+   - Multiple accounts matching an active origin render separately in `Matching Current Site (N)`, each with its own **Autofill** button.
+   - `content.js` never auto-fills on page load (`inputs === ''` until user clicks **Autofill**) and never auto-submits (`submitCount === 0`).
+3. **Iframe Blocking (`background/index.ts` & `content/index.ts`):**
+   - `background/index.ts` injects `content.js` strictly with `{ target: { tabId, allFrames: false }, files: ['content.js'] }` and `{ frameId: 0 }`.
+   - `content.js` rejects execution inside any nested frame (`window !== window.top`), verified in both `contentAutofill.test.ts` and live Chromium `/iframe-only.html` + `/mixed.html` checks.
+4. **Lock, Unlock & Logout (`background/index.ts` & `PopupApp.tsx`):**
+   - Verified inside the live Action Popup window: **Lock** immediately clears volatile `activeMek` and `decryptedCredentials`, wrong Master Password displays `Incorrect Master Password`, valid Master Password re-decrypts vault, and **Log Out & Clear Session** removes `vaultify_ext_session` from `chrome.storage.session` and revokes the Bearer token (`401` confirmed against `GET /api/vault`).
 
 ---
 
-## 3. Permissions Requested & Why
+## 3. Issues Fixed During Final Verification
 
-| Permission | Reason |
-| --- | --- |
-| `activeTab` | Reads focused tab URL only when the user clicks the extension popup, avoiding permanent `<all_urls>` read access. |
-| `scripting` | Injects `content.js` into `frameId: 0` strictly on explicit user autofill click. |
-| `alarms` | Enforces configurable `1–30` minute inactivity auto-lock across MV3 service worker sleep cycles. |
-| `idle` | Locks the extension automatically when OS/browser goes idle or screen locks. |
-| `storage` | Persists non-secret URLs/settings in `local` and ephemeral session token/salt in `chrome.storage.session`. |
-| `clipboardWrite` | Supports manual Copy buttons and best-effort clipboard clearing. |
-| `host_permissions` (`http(s)://localhost:5000/*`) & `optional_host_permissions` (`https://*/*`) | Enables local dev API access and user-approved HTTPS self-hosted Vaultify API origins without granting broad page injection permissions. |
-
-See [BROWSER_EXTENSION_PERMISSIONS.md](file:///c:/Project/VAULTIFY/docs/BROWSER_EXTENSION_PERMISSIONS.md) and [BROWSER_EXTENSION_THREAT_MODEL.md](file:///c:/Project/VAULTIFY/docs/BROWSER_EXTENSION_THREAT_MODEL.md) for full details.
+1. **Unreported `filled: false` State in Toolbar Popup ([PopupApp.tsx](file:///c:/Project/VAULTIFY/apps/browser-extension/src/popup/PopupApp.tsx#L97-L109), [VaultListView.tsx](file:///c:/Project/VAULTIFY/apps/browser-extension/src/components/VaultListView.tsx#L78-L90)):**
+   - *Before:* `PopupApp.handleFill` returned `void` and `VaultListView.handleFill` unconditionally displayed `"Credentials filled on active tab (never auto-submitted)"`, masking `{ filled: false, message: ... }` responses (e.g. iframe-only pages or missing visible fields).
+   - *After:* Propagates `{ filled, message }` end-to-end and renders an error-styled banner when `filled === false`.
+2. **Popup Runtime Message Listener Cleanup ([PopupApp.tsx](file:///c:/Project/VAULTIFY/apps/browser-extension/src/popup/PopupApp.tsx#L45-L57), [chrome.d.ts](file:///c:/Project/VAULTIFY/apps/browser-extension/src/types/chrome.d.ts#L16-L31)):**
+   - *Before:* `chrome.runtime.onMessage.addListener(onMsg)` had no cleanup on unmount.
+   - *After:* Added `removeListener` typing to `chrome.d.ts` and detached `onMsg` cleanly on React unmount.
 
 ---
 
-## 4. Test & Build Verification Results (Post-Edit)
+## 4. Regression Test Results (Post-Edit)
 
 | Check / Suite | Command | Result | Observed Details |
 | --- | --- | --- | --- |
-| Extension Typecheck & Vite Build | `npm run build --prefix apps/browser-extension` | **PASS** | `dist/background.js` `16.10 kB`, `dist/content.js` `2.82 kB`, `popup` `34.44 kB`, `options` `6.84 kB`, `manifest.json` + icons |
-| Extension Unit & Security Tests | `npm test --prefix apps/browser-extension` | **PASS** | `3` files, `8` tests (`originMatcher`, `contentAutofill`, `backgroundSecurity`) |
-| Backend Typecheck & Vitest Suite | `npm run build --prefix backend` & `npm test --prefix backend` | **PASS** | `8` files, `67` tests (including `phase13ExtensionAuth.test.ts`) |
-| Frontend Build & Vitest Suite | `npm run build --prefix frontend` & `npm test --prefix frontend` | **PASS** | `11` files, `72` tests; main chunk `142.97 kB`, max lazy chunk `463.14 kB` |
-| Root Crypto Audit | `npx vitest run tests/crypto/cryptoAudit.test.ts` | **PASS** | `1` file, `38` tests |
-| Full Playwright E2E Suite | `npx playwright test` | **PASS** | `4` tests (`extension.e2e.spec.ts`, `health.spec.ts` ×2, `vaultify.e2e.spec.ts`) in `1.8m` |
+| Extension Typecheck & Vite Build | `npm run build --prefix apps/browser-extension` | **PASS** | `background.js` `16.10 kB`, `content.js` `2.82 kB`, `popup` `34.70 kB`, `options` `6.84 kB` |
+| Extension Unit & Security Tests | `npm test --prefix apps/browser-extension` | **PASS** | `3` files, `8` tests passed |
+| Backend Build & Vitest Suite | `npm run build --prefix backend` & `npm test --prefix backend` | **PASS** | `9` files, `68` tests passed |
+| Frontend Build & Vitest Suite | `npm run build --prefix frontend` & `npm test --prefix frontend` | **PASS** | `11` files, `72` tests passed |
+| Root Crypto Audit | `npx vitest run tests/crypto/cryptoAudit.test.ts` | **PASS** | `1` file, `38` tests passed |
+| Full Playwright E2E Suite | `npx playwright test` | **PASS** | `4` tests passed (`extension.e2e.spec.ts` `13.1s`, `health.spec.ts` ×2, `vaultify.e2e.spec.ts` `1.1m`) in `1.6m` |
 
 ---
 
-## 5. Known Limitations & Unpacked Installation Instructions
+## 5. Chrome Web Store Security, Policy & Manual Operator Checklist
 
-### Known Limitations
-1. MV3 clipboard clearing (`copyToClipboardBestEffort`) relies on popup runtime timers; closing the extension popup clears popup timers (clearing is strictly best-effort).
-2. In MV3, when Chromium suspends the background service worker after ~30 seconds of inactivity, volatile `activeMek` resets naturally — users will see the **Vault Locked** prompt (`chrome.storage.session` keeps the session active until browser close/logout) requiring only their Master Password to unlock cleanly.
-3. No automated mutation/creation of vault items from inside the extension popup yet (use the **Open Vaultify Dashboard** link in the popup header for full item creation/editing).
-
-### Load Unpacked Extension in Chrome / Edge / Brave
-1. Build the extension: `npm run build --prefix apps/browser-extension`
-2. Open `chrome://extensions/` (or `edge://extensions/`) and enable **Developer mode**.
-3. Click **Load unpacked** and select `apps/browser-extension/dist`.
-4. Open **Settings / Options** if using a production HTTPS API URL instead of `http://localhost:5000/api` (and add `chrome-extension://<id>` to backend `EXTENSION_ORIGINS`).
+Before any Chrome Web Store submission (do **not** claim Store readiness until all items below are completed):
+1. **Production `manifest.json` Host Permissions:** Remove `http://localhost:5000/*` and `https://localhost:5000/*` from `public/manifest.json` `host_permissions` in production release builds (use only production HTTPS origin or user-approved `optional_host_permissions`).
+2. **Manual Interactive Verification in Branded Google Chrome:**
+   - Open `chrome://extensions/` -> enable **Developer mode** -> **Load unpacked** -> select `apps/browser-extension/dist`.
+   - Open a multi-account login page on a controlled HTTPS/localhost test site, click the Chrome toolbar **Vaultify** icon directly (granting real interactive `activeTab`), and confirm:
+     - `Matching Current Site (N)` resolves the active site origin automatically.
+     - Clicking **Autofill** switches cleanly between multiple accounts with zero auto-submission.
+     - Nested `<iframe>` forms remain blocked and trigger the red warning message when no top-frame form exists.
+3. **Store Policy & Disclosure Artifacts:** Provide a hosted Privacy Policy URL, Chrome Web Store Single-Purpose statement, Limited Use data-handling declaration, and per-permission justifications (`activeTab`, `scripting`, `alarms`, `idle`, `storage`, `clipboardWrite`) during Developer Dashboard review.

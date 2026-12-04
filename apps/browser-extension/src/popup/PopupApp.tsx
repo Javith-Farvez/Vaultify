@@ -51,7 +51,9 @@ export const PopupApp: React.FC = () => {
     };
     if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
       chrome.runtime.onMessage.addListener(onMsg);
+      return () => chrome.runtime.onMessage.removeListener(onMsg);
     }
+    return undefined;
   }, [refreshState]);
 
   const handleLogin = async (email: string, masterPassword: string) => {
@@ -94,11 +96,11 @@ export const PopupApp: React.FC = () => {
     await refreshState();
   };
 
-  const handleFill = async (credentialId: string) => {
+  const handleFill = async (credentialId: string): Promise<{ filled: boolean; message: string }> => {
     if (!activeTabId || !activeTabUrl) {
       throw new Error('No active browser tab available');
     }
-    await sendExtensionMessage({
+    return sendExtensionMessage<{ filled: boolean; message: string }>({
       type: 'FILL_CREDENTIAL',
       tabId: activeTabId,
       tabUrl: activeTabUrl,

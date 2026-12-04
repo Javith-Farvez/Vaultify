@@ -21,6 +21,13 @@ declare namespace chrome {
           sendResponse: (response?: any) => void
         ) => boolean | void
       ): void;
+      removeListener(
+        cb: (
+          message: any,
+          sender: MessageSender,
+          sendResponse: (response?: any) => void
+        ) => boolean | void
+      ): void;
     };
     function sendMessage<T = any>(message: any): Promise<T>;
     function openOptionsPage(): Promise<void>;
