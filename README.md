@@ -1,98 +1,68 @@
 # VAULTIFY
-### Your Secrets. Your Keys. Your Control.
+### Zero-Knowledge Password Manager — Web App, Chrome MV3 Extension & React Native Mobile Client
 
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-20+-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-4169E1?logo=postgresql&logoColor=white)
-![WebCrypto](https://img.shields.io/badge/Encryption-AES--256--GCM-10B981)
+![React Native](https://img.shields.io/badge/React%20Native-Expo%2052-000020?logo=expo&logoColor=white)
+![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white)
+![Encryption](https://img.shields.io/badge/Encryption-AES--256--GCM-10B981)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
-Vaultify is a Zero-Knowledge Password Manager designed to protect digital credentials using browser-side encryption. It uses **AES-256-GCM** encryption and independent **PBKDF2-HMAC-SHA256** key derivation so that the server stores encrypted vault data without access to the user's Master Password or vault encryption key.
+Vaultify is an end-to-end **Zero-Knowledge Password Manager** built around client-side authenticated encryption (**AES-256-GCM**) and domain-separated **PBKDF2-HMAC-SHA256** (`600,000` iterations). Master Passwords and vault decryption keys remain strictly on the user's device and are never transmitted to or stored by the server.
+
+---
+
+## Table of Contents
+1. [Project Overview](#1-project-overview)
+2. [Main Features](#2-main-features)
+3. [Screenshots](#3-screenshots)
+4. [System Architecture](#4-system-architecture)
+5. [Zero-Knowledge Encryption Model](#5-zero-knowledge-encryption-model)
+6. [Technology Stack](#6-technology-stack)
+7. [Project Structure](#7-project-structure)
+8. [Installation](#8-installation)
+9. [Environment Configuration](#9-environment-configuration)
+10. [Database Setup](#10-database-setup)
+11. [Running Backend & Frontend](#11-running-backend--frontend)
+12. [Browser Extension Installation](#12-browser-extension-installation)
+13. [Android Application Setup](#13-android-application-setup)
+14. [Testing Instructions](#14-testing-instructions)
+15. [Security Architecture](#15-security-architecture)
+16. [Threat Model](#16-threat-model)
+17. [Known Limitations](#17-known-limitations)
+18. [Deployment Information](#18-deployment-information)
+19. [License](#19-license)
 
 ---
 
 ## 1. Project Overview
 
-Vaultify separates client-side cryptography from blind server storage. Every login credential, secure note, identity profile, and payment card is validated, serialized, and encrypted inside the user's browser before being transmitted over HTTPS to the REST API and persisted in PostgreSQL.
+Traditional cloud password platforms that decrypt or re-encrypt secrets on application servers expose sensitive credentials to server memory, insider threats, and host breaches. Vaultify enforces a strict cryptographic trust boundary across three client surfaces sharing one zero-knowledge backend:
 
-## 2. Problem Statement
+- **Web Application (`frontend/`):** React + Web Crypto API SPA for complete vault management, sharing, emergency access, file attachments, security analytics, and raw ciphertext inspection.
+- **Chromium MV3 Browser Extension (`apps/browser-extension/`):** Zero-knowledge extension reusing Vaultify's Web Crypto primitives for strict origin-matched, top-frame, user-approved credential autofill.
+- **Mobile Application (`apps/mobile/`):** Expo SDK 52 + React Native client (`@noble/hashes` + `@noble/ciphers`) producing bit-for-bit interoperable PBKDF2 keys and AES-256-GCM envelopes with hardware-gated biometric key wrapping.
+- **API & Blind Relay Backend (`backend/`):** Node.js + Express + Prisma + PostgreSQL service enforcing challenge-response login, 2FA, session revocation, optimistic concurrency control (`version`), and audit logging without ever seeing plaintext vault secrets.
 
-Conventional web password managers that perform encryption on the server expose plaintext credentials to backend memory, server administrators, cloud infrastructure providers, and database leaks. Users need a modern password management platform where confidentiality and data integrity remain cryptographically bound to the client browser.
+---
 
-## 3. Project Objectives
+## 2. Main Features
 
-- Derive orthogonal authentication and encryption keys strictly inside the browser from the user's Master Password.
-- Encrypt and authenticate all sensitive vault contents client-side with **AES-256-GCM** and fresh 96-bit IVs.
-- Keep the Master Encryption Key (`CryptoKey`, `extractable: false`) and decrypted vault items exclusively in volatile memory — never in `localStorage`, `sessionStorage`, or server logs.
-- Enforce defense-in-depth account security: challenge-response login, RFC 6238 TOTP 2FA, single-use recovery codes, inactivity auto-lock, and active session revocation.
-- Provide full transparency via a **Raw Encrypted Data Viewer** displaying exact backend ciphertext alongside local password health and privacy-preserving HIBP k-Anonymity breach checks.
+- **Zero-Knowledge Vault Management:** Encrypted storage for **Logins/Passwords**, **Secure Notes**, **Identities**, and **Payment Cards** with search, category filtering, tags, favorites, and Zod validation.
+- **Zero-Knowledge Password Sharing & Emergency Access:** Recipient-specific ephemeral `ECDH P-256 + HKDF-SHA-256 + AES-256-GCM` credential sharing with expiration/revocation, plus trusted Emergency Access grants with waiting periods and owner rejection controls.
+- **Encrypted File Attachments:** Per-file AES-256-GCM encryption (`256`-bit key + metadata AAD binding) up to `512 KB` per attachment.
+- **Cryptographic Password & Passphrase Generator:** Unbiased CSPRNG generator (`crypto.getRandomValues` / `expo-crypto`) supporting configurable passwords, 512-word web/extension passphrases, 256-word mobile passphrases, strength/crack-time estimation, and best-effort 30s clipboard auto-clear.
+- **Encrypted Backup & Import:** Versioned AES-256-GCM `.vaultify.json` encrypted backup export/restore with SHA-256 envelope integrity checks plus RFC 4180 CSV import in web.
+- **Security Center & Raw Data Viewer:** Local 0–100 password health audit, privacy-preserving k-Anonymity HIBP 5-character SHA-1 prefix checks, active session management, security audit events, and raw backend ciphertext inspection.
+- **Two-Factor Authentication & Auto-Lock:** RFC 6238 TOTP (`otplib`) with QR enrollment, 10 SHA-256 hashed single-use recovery codes, configurable inactivity auto-lock (`1–30` min), and zero-knowledge Master Password rotation (`POST /api/auth/change-password`).
 
-## 4. Key Features
+---
 
-- **Zero-Knowledge Vault CRUD:** Encrypted Passwords, Secure Notes, Identities, and Credit Cards with search, category filters, tags, favorites, and Zod validation.
-- **Zero-Knowledge Password Sharing & Emergency Access:** End-to-end recipient-wrapped credential sharing (Ephemeral `ECDH P-256 + HKDF-SHA-256 + AES-256-GCM`) with configurable expiration and revocation, plus trusted Emergency Access grants with waiting periods and explicit item authorization.
-- **Encrypted File Attachments:** Browser-side per-file AES-256-GCM encryption (`K_file` + AAD metadata binding) with upload progress, download, and deletion (`512 KB` max raw size per file).
-- **Cryptographic Password & Passphrase Generator:** Web Crypto CSPRNG (`crypto.getRandomValues`) generator supporting 8–128 char passwords, 3–10 word passphrases (512-word list), ambiguous character exclusion, transparent entropy scoring, and 30s best-effort clipboard clearing.
-- **Encrypted Backup & Portability:** Versioned AES-256-GCM encrypted `.vaultify.json` backup export/import with SHA-256 envelope integrity checks, RFC 4180 local CSV import with plaintext warnings, and non-destructive duplicate skipping.
-- **Automatic Vault Lock:** Configurable inactivity countdown (`1 / 5 / 10 / 15 / 30` min), immediate manual lock, and volatile key/state clearing.
-- **Two-Factor Authentication (2FA):** `otplib` RFC 6238 TOTP enrollment with QR code generation, step replay protection, and 10 SHA-256 hashed single-use emergency recovery codes.
-- **Security Center & Notification Preferences:** Transparent 0–100 security score, weak/reused/old/missing-URL/duplicate-credential insights, HIBP k-Anonymity checks, active sessions, user-controlled security notification preferences, and the Raw Encrypted Data Inspector.
-- **Browser Extension Architecture (Designed):** Security architecture and MV3 threat model documented in [BROWSER_EXTENSION_ARCHITECTURE.md](docs/BROWSER_EXTENSION_ARCHITECTURE.md) (extension package not yet built).
+## 3. Screenshots
 
-## 5. Zero-Knowledge Architecture
-
-1. **Master Password Isolation:** The Master Password is never sent over HTTP, never stored in PostgreSQL, and never logged.
-2. **Non-Extractable Encryption Keys:** The 256-bit `AES-GCM` Master Encryption Key (MEK) is created with `extractable: false` via Web Crypto API.
-3. **Volatile State Lifecycle:** Refreshing the page, locking the vault, expiring the inactivity timer, or logging out removes all decrypted records and key references from memory.
-
-## 6. Cryptographic Architecture
-
-| Layer | Primitive / Parameter | Implementation |
-| --- | --- | --- |
-| Key Derivation (Encryption) | `PBKDF2-HMAC-SHA256`, `600,000` iterations, `32`-byte salt, `DOMAIN_ENCRYPTION` | [`deriveEncryptionKey`](frontend/src/lib/crypto/deriveKey.ts) |
-| Key Derivation (Auth Proof) | `PBKDF2-HMAC-SHA256`, `600,000` iterations, `32`-byte salt, `DOMAIN_AUTHENTICATION` | [`deriveAuthenticationCredential`](frontend/src/lib/crypto/deriveKey.ts) |
-| Symmetric Encryption | `AES-256-GCM` AEAD, fresh `96`-bit CSPRNG IV, `128`-bit authentication tag | [`encryptVault`](frontend/src/lib/crypto/encrypt.ts) / [`decryptVault`](frontend/src/lib/crypto/decrypt.ts) |
-| Recipient Key Exchange & Sharing | Ephemeral `ECDH P-256` + `HKDF-SHA-256` + `AES-256-GCM` (MEK-protected PKCS#8 private key) | [`sharing.ts`](frontend/src/lib/crypto/sharing.ts) |
-| File Attachment Encryption | Per-file CSPRNG `256`-bit key + `96`-bit IV + AAD metadata binding + MEK-wrapped file metadata | [`attachments.ts`](frontend/src/lib/crypto/attachments.ts) |
-| Server Secret Protection | `AES-256-GCM` encryption at rest for `authVerifier` & `encryptedTotpSecret` | [`AuthService`](backend/src/services/auth.service.ts) / [`TotpService`](backend/src/services/totp.service.ts) |
-| Token & Recovery Hashing | `SHA-256` digests for session tokens and single-use recovery codes | [`SessionService`](backend/src/services/session.service.ts) / [`TotpService`](backend/src/services/totp.service.ts) |
-
-See [docs/CRYPTOGRAPHY.md](docs/CRYPTOGRAPHY.md) for the complete specification.
-
-## 7. Authentication Architecture
-
-Vaultify uses a **domain-separated challenge-response authentication protocol** over HTTPS:
-1. Client requests a single-use 256-bit challenge (`POST /api/auth/challenge`) and receives the user's `authSalt` (unknown emails receive a deterministic HMAC-derived synthetic salt to prevent enumeration).
-2. Client derives `authProofHashHex` locally and signs the challenge: `clientResponse = HMAC-SHA256(authProofHashHex, challenge)`.
-3. Server atomically claims the single-use challenge (`2`-minute TTL), decrypts the stored `authVerifier`, verifies the HMAC in constant time (`crypto.timingSafeEqual`), enforces 2FA if enabled, and issues an `HttpOnly`, `SameSite=Lax` (configurable) session cookie.
-
-*(Architectural note: This is a custom domain-separated challenge-response protocol, not an aPAKE such as OPAQUE/SRP.)*
-
-## 8. Technology Stack
-
-- **Frontend:** React 18, TypeScript, Vite 6, Tailwind CSS 3, Zustand, React Router DOM 7, Framer Motion, Recharts, Zod, Lucide React
-- **Backend:** Node.js 20, Express 4, TypeScript, Prisma ORM, Helmet, CORS, `express-rate-limit`, `otplib` v13, `qrcode`, Zod
-- **Database:** PostgreSQL 16+
-- **Testing & Tooling:** Vitest, Supertest, React Testing Library, Playwright
-
-## 9. System Architecture Diagram
-
-```mermaid
-flowchart LR
-    Browser["Browser (React + Web Crypto API)\nMaster Password & Non-Extractable MEK"]
-    API["Express REST API\nChallenge-Response Auth + OCC Vault Relay"]
-    DB[("PostgreSQL\nAES-256-GCM Ciphertext Blobs")]
-
-    Browser -- "HTTPS: Ciphertext Envelope + Auth Proof Only" --> API
-    API -- "TLS: Parameterized Prisma Queries" --> DB
-```
-
-Detailed Mermaid diagrams covering encryption, authentication, cloud sync, 2FA, and deployment are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## 10. Screenshots
-
-*Captured from live Vaultify runs using dedicated non-sensitive test accounts; passwords remain masked and no secrets or recovery codes are shown.*
+*Captured from live Vaultify verification runs using dedicated non-sensitive test accounts; passwords remain masked and no secrets or recovery codes are exposed.*
 
 | Landing Page | Registration |
 | :---: | :---: |
@@ -114,53 +84,109 @@ Detailed Mermaid diagrams covering encryption, authentication, cloud sync, 2FA, 
 | :---: | :---: |
 | ![Two-Factor Authentication](docs/screenshots/09-two-factor-auth.png) | ![Raw Encrypted Data Viewer](docs/screenshots/10-raw-encrypted-data.png) |
 
-## 11. Project Structure
+---
+
+## 4. System Architecture
+
+```mermaid
+flowchart LR
+    Web["Web Client\n(React + Web Crypto API)"]
+    Ext["Chrome Extension (MV3)\n(Service Worker RAM + Web Crypto)"]
+    Mob["Mobile Client (Expo/RN)\n(@noble/hashes + @noble/ciphers)"]
+    API["Express REST API\n(Challenge-Response Auth + OCC Sync)"]
+    DB[("PostgreSQL (Prisma)\nCiphertext Envelopes + Hashes")]
+
+    Web -- "HTTPS: Encrypted Envelope + HMAC Proof" --> API
+    Ext -- "HTTPS: Bearer Token + Encrypted Envelope" --> API
+    Mob -- "HTTPS: Bearer Token + Encrypted Envelope" --> API
+    API -- "Parameterized Prisma Queries" --> DB
+```
+
+For sequence diagrams, storage layouts, and threat diagrams across Web, Extension, and Mobile, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BROWSER_EXTENSION_ARCHITECTURE.md](docs/BROWSER_EXTENSION_ARCHITECTURE.md), and [docs/MOBILE_ARCHITECTURE.md](docs/MOBILE_ARCHITECTURE.md).
+
+---
+
+## 5. Zero-Knowledge Encryption Model
+
+1. **Domain-Separated Key Derivation:** From the user's Master Password and a 32-byte CSPRNG `authSalt`:
+   - `MEK` (`AES-256-GCM` key) is derived using `PBKDF2-HMAC-SHA256` (`600,000` iterations) with `SHA-256(authSalt || DOMAIN_ENCRYPTION)`. On web & extension, `MEK` is marked `extractable: false`.
+   - `authProofHashHex` is independently derived with `SHA-256(authSalt || DOMAIN_AUTHENTICATION)` so knowing the server-stored verifier cannot derive `MEK`.
+2. **Client-Side Authenticated Encryption:** Every vault update generates a fresh 96-bit CSPRNG IV and encrypts JSON payloads with `AES-256-GCM` (`128`-bit tag) prior to upload.
+3. **Challenge-Response Login:** Clients sign single-use 256-bit challenges via `HMAC-SHA256(authProofHashHex, challenge)` (`crypto.timingSafeEqual` on backend), never sending the Master Password over HTTP.
+4. **Volatile Key Lifecycle:** Locking, backgrounding (mobile), auto-lock expiration, browser restart (extension), or `401` session expiration clears/zeroes volatile keys immediately.
+
+Full cryptographic specification: [docs/CRYPTOGRAPHY.md](docs/CRYPTOGRAPHY.md).
+
+---
+
+## 6. Technology Stack
+
+- **Web Frontend:** React 18, TypeScript, Vite 6, Tailwind CSS 3, Zustand, React Router DOM 7, Framer Motion, Recharts, Zod, Lucide React
+- **Backend API:** Node.js 20+, Express 4, TypeScript, Prisma ORM, Helmet, CORS, `express-rate-limit`, `otplib` v13, `qrcode`, Zod
+- **Database:** PostgreSQL 16+ (Prisma schema & migrations in `backend/prisma/`)
+- **Browser Extension:** Chrome Manifest V3, React, TypeScript, Vite 6, Web Crypto API
+- **Mobile Application:** React Native `0.76.9`, Expo SDK 52, Expo Router, TypeScript, Reanimated, React Hook Form + Zod, Zustand, `expo-secure-store`, `expo-local-authentication`, `expo-screen-capture`, `@noble/hashes`, `@noble/ciphers`
+- **Testing:** Vitest, Supertest, React Testing Library, Playwright
+
+---
+
+## 7. Project Structure
 
 ```text
 VAULTIFY/
-├── backend/
-│   ├── prisma/              # Prisma schema & PostgreSQL migrations
-│   └── src/                 # Express app, controllers, services, validators, tests
-├── frontend/
-│   ├── src/
-│   │   ├── components/      # UI, vault modals, and security analytics components
-│   │   ├── hooks/           # Inactivity auto-lock hook
-│   │   ├── lib/crypto/      # Web Crypto PBKDF2, AES-256-GCM, CSPRNG, key manager
-│   │   ├── lib/security/    # Password health, HIBP k-Anonymity, security score
-│   │   ├── pages/           # Auth, Vault CRUD, Settings, and Security Center pages
-│   │   ├── services/        # Typed API client & encrypted vault sync service
-│   │   └── store/           # Zustand volatile auth, vault, toast & notification stores
-│   ├── nginx.conf           # Production Nginx security headers & SPA routing
-│   └── vercel.json          # Vercel SPA rewrite & CSP headers
-├── docs/                    # Architecture, Cryptography, Threat Model, API, Security Audit, Screenshots
-├── tests/                   # Cryptographic audit & Playwright E2E suites
-├── .env.example             # Local development environment template
-├── .env.production.example  # Production environment template (Vercel / Render / Neon)
-├── docker-compose.yml       # Local multi-container stack
-└── render.yaml              # Render deployment blueprint
+├── backend/                     # Express API, services, Prisma schema & migrations, backend tests
+│   └── prisma/                  # schema.prisma & PostgreSQL migrations
+├── frontend/                    # React + Web Crypto web application, Nginx & Vercel configs
+├── apps/
+│   ├── browser-extension/       # Chromium Manifest V3 popup, options, background SW, content script & tests
+│   └── mobile/                  # Expo + React Native mobile app (20 screens), crypto/biometrics & tests
+├── docs/                        # Architecture, Crypto, Threat Model, Security Audits, Phase Reports & Screenshots
+├── scripts/                     # Local embedded PostgreSQL helper scripts
+├── tests/                       # Cross-stack crypto audit & Playwright E2E suites
+├── .env.example                 # Local development environment template
+├── .env.production.example      # Production deployment environment template
+├── docker-compose.yml           # Local containerized PostgreSQL + API + Web stack
+├── playwright.config.ts         # E2E browser configuration
+├── render.yaml                  # Render blueprint
+└── LICENSE                      # MIT License
 ```
 
-## 12. Installation
+---
+
+## 8. Installation
 
 **Prerequisites:** Node.js >= 20, npm >= 10, PostgreSQL 16+
 
 ```bash
-git clone <your-github-repo-url>
-cd VAULTIFY
+git clone https://github.com/Javith-Farvez/Vaultify.git
+cd Vaultify
 npm install
 ```
 
-## 13. Environment Setup
+Optional workspaces (not in root npm workspaces to keep tooling isolated):
+```bash
+npm install --prefix apps/browser-extension --legacy-peer-deps
+npm install --prefix apps/mobile --legacy-peer-deps
+```
 
-Copy `.env.example` to `backend/.env` for local development (never commit `.env` files):
+---
+
+## 9. Environment Configuration
+
+Copy templates without committing real `.env` files:
 
 ```bash
 cp .env.example backend/.env
+cp apps/mobile/.env.example apps/mobile/.env
 ```
 
-For production variables, see [.env.production.example](.env.production.example) and generate secrets via `openssl rand -hex 32`.
+For production hosting, follow [.env.production.example](.env.production.example) and generate unique high-entropy secrets (`openssl rand -hex 32`) directly inside your cloud provider dashboard. Never commit real credentials or `.env` files.
 
-## 14. Database Configuration
+---
+
+## 10. Database Setup
+
+Vaultify's Prisma schema and migrations live in `backend/prisma/`. Ensure PostgreSQL is running (or start the local embedded instance for testing via `node scripts/start-db.js`), then apply migrations:
 
 ```bash
 cd backend
@@ -169,75 +195,122 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
-## 15. Running Frontend
+---
+
+## 11. Running Backend & Frontend
 
 ```bash
-npm run dev:frontend
-# Opens Vite dev server on http://localhost:5173
-```
-
-## 16. Running Backend
-
-```bash
+# Terminal 1 — Start Backend API (http://localhost:5000/api/health)
 npm run dev:backend
-# Starts Express API on http://localhost:5000/api/health
+
+# Terminal 2 — Start Web Frontend (http://localhost:5173)
+npm run dev:frontend
 ```
 
-## 17. Testing
+Production builds:
+```bash
+npm run build:backend
+npm run build:frontend
+```
+
+---
+
+## 12. Browser Extension Installation
+
+Build the unpacked MV3 bundle:
+```bash
+npm run build --prefix apps/browser-extension
+```
+
+Load locally in Chrome or Edge:
+1. Open `chrome://extensions/` (or `edge://extensions/`).
+2. Enable **Developer mode**.
+3. Click **Load unpacked** and select `apps/browser-extension/dist`.
+4. Open extension **Options** to configure your API URL (`http://localhost:5000/api` for local dev, or your HTTPS API origin with optional host permission approval).
+
+---
+
+## 13. Android Application Setup
+
+Prerequisites for Android builds: JDK 17/21 and Android SDK (NDK `26.1`, Build-Tools `34/35`).
 
 ```bash
-# Backend unit & integration security suite (requires vaultify_test_db)
-npm test --workspace=backend
+cd apps/mobile
+npm run typecheck
+npm test
 
-# Frontend unit, crypto & component suite
-npm test --workspace=frontend
+# Generate native Android project and build debug APK
+npx expo prebuild --platform android --no-install
+cd android
+./gradlew assembleDebug --init-script ../scripts/gradle-repo1-init.gradle --no-daemon --max-workers=2 "-Dorg.gradle.internal.http.socketTimeout=120000" "-Dorg.gradle.internal.http.connectionTimeout=120000"
+```
 
-# Cryptographic audit suite
-npx vitest run tests/crypto/cryptoAudit.test.ts --environment happy-dom
+*Note:* The compiled debug APK (`apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`) is excluded from Git tracking and must not be committed to source control. On Windows hosts without macOS/Xcode, native iOS compilation (`xcodebuild`) is unsupported.
 
-# End-to-end Playwright suite (live Chrome + Vite + Express + PostgreSQL)
+---
+
+## 14. Testing Instructions
+
+```bash
+# Backend build + unit & integration tests (PostgreSQL required)
+npm run build --prefix backend
+npm test --prefix backend
+
+# Frontend build + unit, crypto & component tests
+npm run build --prefix frontend
+npm test --prefix frontend
+
+# Root cryptographic audit tests
+npx vitest run tests/crypto/cryptoAudit.test.ts
+
+# Browser extension build + security/isolation tests
+npm run build --prefix apps/browser-extension
+npm test --prefix apps/browser-extension
+
+# Mobile TypeScript check + unit/integration tests
+npm run typecheck --prefix apps/mobile
+npm test --prefix apps/mobile
+
+# Playwright End-to-End suite
 npx playwright test
 ```
 
-## 18. Deployment
+---
 
-Vaultify supports deploying **Frontend on Vercel**, **Backend on Render or Railway**, and **PostgreSQL on Neon or Supabase**. Complete step-by-step instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [frontend/vercel.json](frontend/vercel.json), and [render.yaml](render.yaml).
+## 15. Security Architecture
 
-## 19. Security Model
+- **Web & Extension:** `extractable: false` AES-256-GCM keys held exclusively in memory, CSP `script-src 'self'`, strict `HttpOnly` cookies (Web) or ephemeral `chrome.storage.session` metadata (Extension), top-frame-only (`frameId: 0`) script injection, and strict exact-origin matching.
+- **Mobile:** PBKDF2 (`600k`) + AES-256-GCM via audited `@noble` libraries; OS hardware-gated biometric key wrapping (`BIO_WRAP_SECRET` with `requireAuthentication: true`) bound via `userId` AAD; `expo-screen-capture` (`FLAG_SECURE`); background/idle lock with byte array scrubbing (`scrubBytes`).
+- **Backend:** Helmet CSP/HSTS headers, strict CORS allowlists, route-specific rate limiting, single-use challenge claiming, optimistic concurrency control (`version`), and encrypted server storage for `authVerifier` and `encryptedTotpSecret`.
 
-- All vault secrets are encrypted client-side with `AES-256-GCM` before leaving the browser.
-- Optimistic Concurrency Control (`version` checks) prevents silent overwrites across concurrent clients.
-- Production API enforces HTTPS (`trust proxy = 1`), Helmet CSP/HSTS/Frameguard headers, strict CORS origins, rate limiting, and secret-redacted structured logging.
-- Full verification details are documented in [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md).
+Audit history & security details: [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md), [docs/BROWSER_EXTENSION_THREAT_MODEL.md](docs/BROWSER_EXTENSION_THREAT_MODEL.md), [docs/MOBILE_SECURITY.md](docs/MOBILE_SECURITY.md).
 
-## 20. Threat Model
+---
 
-STRIDE threat boundaries, database compromise analysis, XSS/CSRF/IDOR defenses, and out-of-scope host risks are documented in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+## 16. Threat Model
 
-## 21. Forgotten Master Password Explanation
+STRIDE trust boundaries, database compromise resistance, phishing/iframe autofill defenses, and out-of-scope host/endpoint malware assumptions are documented in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
-Because Vaultify is genuinely Zero-Knowledge, **neither server administrators nor customer support can recover or reset a forgotten Master Password.** Emergency recovery codes generated during 2FA enrollment only serve as a fallback second factor if you lose your authenticator app — they do **not** decrypt your vault without your Master Password. Always store your Master Password safely offline.
+---
 
-## 22. Known Limitations
+## 17. Known Limitations
 
-- Uses custom domain-separated challenge-response authentication rather than an aPAKE (OPAQUE / SRP-6a).
-- Browser JavaScript cannot guarantee physical RAM zeroization after garbage collection, and OS clipboard managers may retain copied values beyond the 30-second auto-clear attempt.
-- Interactive Master Password rotation / re-encryption UI is not yet exposed in Settings (supported at the crypto library level).
-- `npm audit` reports SemVer-major upgrade advisories on `zod < 4.6.6` (mitigated via 2MB request body limit and bounded schemas) and dev-only `vitest@3`/`tinypool`.
+- **Zero-Knowledge Recovery:** Forgotten Master Passwords **cannot** be recovered by administrators; 2FA recovery codes only replace a lost authenticator app.
+- **Authentication Protocol:** Uses custom domain-separated challenge-response rather than OPAQUE/SRP-6a (`aPAKE`).
+- **JavaScript & Clipboard Boundaries:** Web/Extension JS runtimes cannot guarantee physical memory zeroization until garbage collection, and OS clipboard histories may retain copied secrets after best-effort 30s clearing.
+- **Unverified Physical Hardware / Store Checks:**
+  - Android APK compiled cleanly, while physical Android device / emulator UI execution and hardware Keystore/`BiometricPrompt` prompts remain untested where no device/AVD was attached ([docs/PHASE_14_REPORT.md](docs/PHASE_14_REPORT.md)).
+  - iOS native Xcode build/simulator runtime requires macOS/Xcode ([docs/PHASE_14_REPORT.md](docs/PHASE_14_REPORT.md)).
+  - Branded Chrome interactive toolbar click & Chrome Web Store pre-publish privacy/host manifest steps remain pending ([docs/PHASE_13_REPORT.md](docs/PHASE_13_REPORT.md)).
 
-## 23. Future Enhancements
+---
 
-- Interactive Master Password change & full vault re-encryption wizard in Settings.
-- Migration from challenge-response to OPAQUE (RFC 9807) authentication.
-- Optional Argon2id WebAssembly key derivation alongside PBKDF2-HMAC-SHA256.
-- WebAuthn / passkey unlock integration and encrypted vault import/export UI.
+## 18. Deployment Information
 
-## 24. Contribution Guidelines
+Vaultify includes blueprints and configuration templates for **Vercel** (Web Frontend), **Render** (Backend API + PostgreSQL), **Neon/Supabase** (PostgreSQL), and Docker Compose. Complete deployment instructions are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [frontend/vercel.json](frontend/vercel.json), and [render.yaml](render.yaml). No public production deployment URL is hosted in this repository.
 
-1. Fork the repository and create a feature branch (`git checkout -b feat/your-feature`).
-2. Never commit `.env` files, private keys, or test credentials.
-3. Ensure `tsc --noEmit`, `npm run build`, backend/frontend Vitest suites, and Playwright E2E checks pass before opening a pull request.
+---
 
-## 25. License
+## 19. License
 
-Licensed under the [MIT License](https://opensource.org/licenses/MIT).
+Released under the [MIT License](LICENSE).
