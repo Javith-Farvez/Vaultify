@@ -5,7 +5,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-20+-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-4169E1?logo=postgresql&logoColor=white)
-![React Native](https://img.shields.io/badge/React%20Native-Expo%2052-000020?logo=expo&logoColor=white)
+![React Native](https://img.shields.io/badge/React%20Native-Expo%2054-000020?logo=expo&logoColor=white)
 ![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white)
 ![Encryption](https://img.shields.io/badge/Encryption-AES--256--GCM-10B981)
 ![License](https://img.shields.io/badge/License-MIT-blue)
@@ -43,7 +43,7 @@ Traditional cloud password platforms that decrypt or re-encrypt secrets on appli
 
 - **Web Application (`frontend/`):** React + Web Crypto API SPA for complete vault management, sharing, emergency access, file attachments, security analytics, and raw ciphertext inspection.
 - **Chromium MV3 Browser Extension (`apps/browser-extension/`):** Zero-knowledge extension reusing Vaultify's Web Crypto primitives for strict origin-matched, top-frame, user-approved credential autofill.
-- **Mobile Application (`apps/mobile/`):** Expo SDK 52 + React Native client (`@noble/hashes` + `@noble/ciphers`) producing bit-for-bit interoperable PBKDF2 keys and AES-256-GCM envelopes with hardware-gated biometric key wrapping.
+- **Mobile Application (`apps/mobile/`):** Expo SDK 54 + React Native `0.81.5` client (`@noble/hashes` + `@noble/ciphers`) producing bit-for-bit interoperable PBKDF2 keys and AES-256-GCM envelopes with hardware-gated biometric key wrapping and 16 KB page-size native library compatibility.
 - **API & Blind Relay Backend (`backend/`):** Node.js + Express + Prisma + PostgreSQL service enforcing challenge-response login, 2FA, session revocation, optimistic concurrency control (`version`), and audit logging without ever seeing plaintext vault secrets.
 
 ---
@@ -125,7 +125,7 @@ Full cryptographic specification: [docs/CRYPTOGRAPHY.md](docs/CRYPTOGRAPHY.md).
 - **Backend API:** Node.js 20+, Express 4, TypeScript, Prisma ORM, Helmet, CORS, `express-rate-limit`, `otplib` v13, `qrcode`, Zod
 - **Database:** PostgreSQL 16+ (Prisma schema & migrations in `backend/prisma/`)
 - **Browser Extension:** Chrome Manifest V3, React, TypeScript, Vite 6, Web Crypto API
-- **Mobile Application:** React Native `0.76.9`, Expo SDK 52, Expo Router, TypeScript, Reanimated, React Hook Form + Zod, Zustand, `expo-secure-store`, `expo-local-authentication`, `expo-screen-capture`, `@noble/hashes`, `@noble/ciphers`
+- **Mobile Application:** React Native `0.81.5`, React `19.1.0`, Expo SDK `54.0.38`, Expo Router `6`, TypeScript, Reanimated `4`, React Native Worklets, React Hook Form + Zod, Zustand, `expo-secure-store`, `expo-local-authentication`, `expo-screen-capture`, `@noble/hashes`, `@noble/ciphers`
 - **Testing:** Vitest, Supertest, React Testing Library, Playwright
 
 ---
@@ -192,6 +192,7 @@ Vaultify's Prisma schema and migrations live in `backend/prisma/`. Ensure Postgr
 cd backend
 npx prisma validate
 npx prisma generate
+node prisma/ensure-base-schema.mjs
 npx prisma migrate deploy
 ```
 
@@ -232,7 +233,7 @@ Load locally in Chrome or Edge:
 
 ## 13. Android Application Setup
 
-Prerequisites for Android builds: JDK 17/21 and Android SDK (NDK `26.1`, Build-Tools `34/35`).
+Prerequisites for Android builds: JDK 17/21 and Android SDK (API `36`, NDK `28.2.13676358`, Build-Tools `36`/`37`).
 
 ```bash
 cd apps/mobile
@@ -298,10 +299,10 @@ STRIDE trust boundaries, database compromise resistance, phishing/iframe autofil
 - **Zero-Knowledge Recovery:** Forgotten Master Passwords **cannot** be recovered by administrators; 2FA recovery codes only replace a lost authenticator app.
 - **Authentication Protocol:** Uses custom domain-separated challenge-response rather than OPAQUE/SRP-6a (`aPAKE`).
 - **JavaScript & Clipboard Boundaries:** Web/Extension JS runtimes cannot guarantee physical memory zeroization until garbage collection, and OS clipboard histories may retain copied secrets after best-effort 30s clearing.
-- **Unverified Physical Hardware / Store Checks:**
-  - Android APK compiled cleanly, while physical Android device / emulator UI execution and hardware Keystore/`BiometricPrompt` prompts remain untested where no device/AVD was attached ([docs/PHASE_14_REPORT.md](docs/PHASE_14_REPORT.md)).
+- **Unverified Hardware / Store / Extension Checks:**
+  - Android pre-production APK/AAB builds (`targetSdk 36`, `40/40` 64-bit 16 KB ELF pass), API 36 16 KB emulator startup/SecureStore/FLAG_SECURE checks, and OPPO A3x 5G (`CPH2681`, Android 14) upgrade install/launch passed; full post-auth UI flows await a live HTTPS backend and production upload keystore.
   - iOS native Xcode build/simulator runtime requires macOS/Xcode ([docs/PHASE_14_REPORT.md](docs/PHASE_14_REPORT.md)).
-  - Branded Chrome interactive toolbar click & Chrome Web Store pre-publish privacy/host manifest steps remain pending ([docs/PHASE_13_REPORT.md](docs/PHASE_13_REPORT.md)).
+  - Chrome Web Store pre-publish privacy/host manifest finalization remains pending ([docs/PHASE_13_REPORT.md](docs/PHASE_13_REPORT.md)).
 
 ---
 
