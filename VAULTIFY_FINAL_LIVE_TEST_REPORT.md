@@ -40,3 +40,4 @@ Because public Render HTTPS deployment (`Phase G`) and production Android signin
   - Cold startup, direct APK `x86_64` `.so` load, PBKDF2-600k register submission, `SecureStore` persistence, `FLAG_SECURE`: **PASS** *(pre-production `app-release.apk`)*.
   - Interactive post-auth UI flows: **NOT TESTED**.
 - **Browser Extension Live Website Autofill:** Unit/security suite (`8/8` tests) + MV3 `dist/` build **PASS**; live interactive Chrome autofill click smoke test in this phase **NOT TESTED** (not claimed passed).
+

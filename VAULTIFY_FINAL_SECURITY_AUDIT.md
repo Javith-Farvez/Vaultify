@@ -35,3 +35,4 @@
    - Monorepo root `npm ci --include=dev` reported `4 vulnerabilities (1 moderate, 1 high, 2 critical)` across `470` packages; live `npm audit --omit=dev` against `registry.npmjs.org` failed on root with a TLS socket disconnect while `apps/mobile` completed with advisories requiring review. Execute targeted dependency advisory review with live npm registry connectivity prior to public GA.
 5. **Production Android Upload Keystore & Public Render HTTPS URL — `BLOCKED`:**
    - Only `debug.keystore` exists (`apps/mobile/android/app/debug.keystore`) and Render/PostgreSQL hosting awaits user authorization.
+

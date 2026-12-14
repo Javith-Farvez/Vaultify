@@ -95,3 +95,4 @@
 2. **[BLOCKED] Generate Private Upload Keystore (`vaultify-upload.keystore`)** cleanly via local interactive PowerShell (`keytool`) outside Git and configure release signing env vars.
 3. **[BLOCKED] Rebuild Production AAB/APK with Live `EXPO_PUBLIC_API_URL`** and verify live HTTPS E2E flows on OPPO `CPH2681` and `Vaultify_16KB_Test`.
 4. **[BLOCKED] Publish Play Privacy Policy URL, Capture Store Screenshots & Feature Graphic**, then upload production-signed AAB to Google Play Console.
+

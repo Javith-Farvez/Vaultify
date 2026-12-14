@@ -53,3 +53,4 @@ Inspecting `backend/prisma/schema.prisma` and `apps/mobile/src/` confirms Vaulti
 - **Collected & Stored Server-Side:** User `name`, `email`, `authSalt`, `authVerifier` (encrypted envelope), encrypted vault ciphertext (`Vault.encryptedBlob`), session metadata (`userAgent`, `ipAddress`, hashed token), security audit timestamps/event types, and optional notification preferences (`notificationPrefs`) / encrypted 2FA secret when enabled.
 - **Not Collected / Never Transmitted:** Plaintext Master Password, Master Encryption Key (MEK), or plaintext passwords/notes/cards.
 - **Play Console Action:** Publish an accurate HTTPS Privacy Policy URL explaining this architecture plus an account/data deletion contact or endpoint, declare encrypted in-transit (`HTTPS`) and at-rest storage, and supply reviewer test instructions in **App Access** (since login is required).
+

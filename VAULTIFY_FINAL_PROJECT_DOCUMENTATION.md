@@ -30,3 +30,4 @@
 
 - All referenced package paths, script paths (`scripts/start-db.js`, `apps/mobile/scripts/gradle-repo1-init.gradle`, `backend/prisma/ensure-base-schema.mjs`, `tests/crypto/cryptoAudit.test.ts`), and template files verified present on disk.
 - Zero real secrets, DB passwords, tokens, keystores, or unverified production URLs appear in any documentation or `.env*.example` template.
+

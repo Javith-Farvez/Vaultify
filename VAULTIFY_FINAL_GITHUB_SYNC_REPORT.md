@@ -25,3 +25,4 @@
 - **Protected Exclusions Preserved Locally (`.gitignore`):** `.env*`, `.pgdata/`, `.migration-backups/` (`170` files preserved across 3 baselines), `postgres-server.log`, `apps/mobile/android/` (`debug.keystore`, `app-release.apk`, `app-release.aab`, `app-debug.apk`).
 - **Remote Push Verification (`git push origin migration/expo-sdk-54-16kb` & `git ls-remote`):** Confirmed `refs/heads/migration/expo-sdk-54-16kb` matches local commit `537b4ac2a9ad90fdbbf45d7a154caf58bce2958f` and `refs/heads/main` stays unmodified at `399a512`.
 - **Presence Check on Remote Branch:** `backend/`, `frontend/`, `apps/mobile/`, `apps/browser-extension/`, `README.md`, `LICENSE`, `.gitignore`, `.env.example`, `render.yaml`, `docker-compose.yml`, `docs/`, and `tests/` are all synchronized.
+
