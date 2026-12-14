@@ -23,7 +23,9 @@ export default function DashboardScreen() {
   const user = useAppStore((s) => s.user);
   const items = useAppStore((s) => s.items);
   const syncState = useAppStore((s) => s.syncState);
+  const syncFailureKind = useAppStore((s) => s.syncFailureKind);
   const syncError = useAppStore((s) => s.syncError);
+  const hasUnsyncedChanges = useAppStore((s) => s.hasUnsyncedChanges);
   const lastSyncedAt = useAppStore((s) => s.lastSyncedAt);
   const syncVault = useAppStore((s) => s.syncVault);
   const lockVault = useAppStore((s) => s.lockVault);
@@ -88,15 +90,47 @@ export default function DashboardScreen() {
         </BrandCard>
       ) : null}
 
-      {syncState === 'offline_pending' || syncState === 'error' ? (
-        <BrandCard style={{ marginBottom: 14, borderColor: palette.warning, backgroundColor: palette.warningSoft }}>
+      {syncState === 'offline_pending' || syncState === 'server_error' || syncState === 'error' ? (
+        <BrandCard
+          style={{
+            marginBottom: 14,
+            borderColor:
+              syncFailureKind === 'server' || syncFailureKind === 'config'
+                ? palette.danger
+                : palette.warning,
+            backgroundColor:
+              syncFailureKind === 'server' || syncFailureKind === 'config'
+                ? palette.dangerSoft
+                : palette.warningSoft,
+          }}
+        >
           <Text style={{ color: palette.text, fontWeight: '700', fontSize: 13 }}>
-            {syncState === 'offline_pending' ? 'Changes Waiting to Sync' : 'Sync Attention Needed'}
+            {syncFailureKind === 'offline' || syncState === 'offline_pending'
+              ? 'Offline — Changes Waiting to Sync'
+              : syncFailureKind === 'config'
+                ? 'Backend Server URL Configuration Required'
+                : 'Server / Database Sync Attention Needed'}
           </Text>
           <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 4, marginBottom: 10 }}>
-            {syncError || 'Tap Retry Sync when your network connection is ready.'}
+            {syncError ||
+              (hasUnsyncedChanges
+                ? 'Your encrypted vault changes are saved locally. Tap Retry Sync when the backend and PostgreSQL database are reachable.'
+                : 'Tap Retry Sync when your server connection is ready.')}
           </Text>
-          <BrandButton title="Retry Sync Now" variant="secondary" onPress={() => syncVault()} />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <BrandButton title="Retry Sync Now" variant="secondary" onPress={() => syncVault()} />
+            </View>
+            {syncFailureKind === 'config' || syncFailureKind === 'server' || syncFailureKind === 'offline' ? (
+              <View style={{ flex: 1 }}>
+                <BrandButton
+                  title="Server Settings"
+                  variant="ghost"
+                  onPress={() => router.push('/settings/account')}
+                />
+              </View>
+            ) : null}
+          </View>
         </BrandCard>
       ) : null}
 

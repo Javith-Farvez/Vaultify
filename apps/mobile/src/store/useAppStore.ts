@@ -11,11 +11,13 @@ import {
   base64ToBytes,
   bytesToBase64,
   computeChallengeResponse,
+  CRYPTO_CONSTANTS,
   decryptVault,
   deriveAuthenticationCredential,
   deriveEncryptionKeyBytes,
   encryptVault,
   generateSalt,
+  getActivePbkdf2Engine,
   scrubBytes,
 } from '../lib/crypto/core';
 import {
@@ -32,6 +34,8 @@ import {
   MobileSecureStorage,
 } from '../lib/storage/secureVaultStorage';
 import { ApiError, MobileApiClient, mobileApi } from '../services/api';
+import { getOriginForDisplay, validateApiBaseUrl } from '../lib/network/apiUrl';
+import { logAuthStage, logRegistrationStage } from '../lib/diagnostics/devLogger';
 import { sendPrivacySafeSecurityAlert } from '../services/notifications';
 import {
   BreachScanSummary,
@@ -45,7 +49,16 @@ export type AuthStatus =
   | 'locked'
   | 'unlocked';
 
-export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline_pending' | 'conflict' | 'error';
+export type SyncState =
+  | 'idle'
+  | 'syncing'
+  | 'synced'
+  | 'offline_pending'
+  | 'server_error'
+  | 'conflict'
+  | 'error';
+
+export type SyncFailureKind = 'none' | 'offline' | 'server' | 'conflict' | 'config';
 
 export interface MobileStoreDependencies {
   api: MobileApiClient;
@@ -72,6 +85,7 @@ export interface MobileAppState {
   items: VaultItem[];
   lastSyncedAt: string | null;
   syncState: SyncState;
+  syncFailureKind: SyncFailureKind;
   syncError: string | null;
   hasUnsyncedChanges: boolean;
 
@@ -94,6 +108,7 @@ export interface MobileAppState {
     name: string;
     email: string;
     masterPassword: string;
+    onProgress?: (stage: string) => void;
   }) => Promise<void>;
   login: (input: { email: string; masterPassword: string }) => Promise<'unlocked' | 'requires_2fa'>;
   verify2FA: (input: { code?: string; recoveryCode?: string }) => Promise<void>;
@@ -109,6 +124,10 @@ export interface MobileAppState {
   saveItem: (item: VaultItem) => Promise<void>;
   deleteItem: (id: string) => Promise<void>;
   importItems: (imported: VaultItem[]) => Promise<{ added: number; updated: number }>;
+  restoreBackup: (input: {
+    items: VaultItem[];
+    mode?: 'merge' | 'replace';
+  }) => Promise<{ added: number; updated: number; total: number; synced: boolean }>;
   resolveConflictUseRemote: () => Promise<void>;
   resolveConflictForceLocal: () => Promise<void>;
 
@@ -129,6 +148,68 @@ function getErrMessage(err: unknown): string {
   return 'Unexpected error';
 }
 
+function classifySyncFailure(err: unknown): {
+  syncState: SyncState;
+  syncFailureKind: SyncFailureKind;
+  message: string;
+} {
+  if (err instanceof ApiError) {
+    if (err.status === 409) {
+      return {
+        syncState: 'conflict',
+        syncFailureKind: 'conflict',
+        message: 'Remote vault changed on another device. Choose Remote or Local version.',
+      };
+    }
+    if (
+      err.code === 'INVALID_API_URL' ||
+      err.code === 'CLEARTEXT_BLOCKED' ||
+      err.code === 'TLS_ERROR'
+    ) {
+      return {
+        syncState: 'server_error',
+        syncFailureKind: 'config',
+        message: err.message,
+      };
+    }
+    if (
+      err.status === 0 ||
+      err.code === 'NETWORK_ERROR' ||
+      err.code === 'REQUEST_TIMEOUT' ||
+      err.code === 'DNS_ERROR'
+    ) {
+      return {
+        syncState: 'offline_pending',
+        syncFailureKind: 'offline',
+        message: err.message,
+      };
+    }
+    if (err.status >= 500 || err.code === 'DATABASE_UNAVAILABLE') {
+      const dbDown =
+        err.code === 'DATABASE_UNAVAILABLE' ||
+        err.message.toLowerCase().includes('database') ||
+        err.message.includes('5432');
+      return {
+        syncState: 'server_error',
+        syncFailureKind: 'server',
+        message: dbDown
+          ? 'Backend reached, but PostgreSQL database is unavailable. Your local encrypted vault is safe; start PostgreSQL and tap Retry Sync.'
+          : err.message,
+      };
+    }
+    return {
+      syncState: 'error',
+      syncFailureKind: 'server',
+      message: err.message,
+    };
+  }
+  return {
+    syncState: 'offline_pending',
+    syncFailureKind: 'offline',
+    message: getErrMessage(err),
+  };
+}
+
 export function createMobileStore(
   deps: MobileStoreDependencies = {
     api: mobileApi,
@@ -136,6 +217,14 @@ export function createMobileStore(
   }
 ) {
   const { api, storage } = deps;
+  let registrationInFlight = false;
+  let syncQueueTail: Promise<unknown> = Promise.resolve();
+
+  const enqueueSyncOperation = <T,>(task: () => Promise<T>): Promise<T> => {
+    const run = syncQueueTail.then(task, task);
+    syncQueueTail = run.catch(() => {});
+    return run;
+  };
 
   return create<MobileAppState>((set, get) => {
     const scrubActiveMek = () => {
@@ -185,35 +274,175 @@ export function createMobileStore(
       };
     };
 
-    const pushVaultData = async (nextData: VaultData) => {
-      const state = get();
-      if (!state.token || !state.activeMek) {
+    const persistLocalSnapshot = async (
+      userId: string,
+      mek: Uint8Array,
+      version: number,
+      vaultData: VaultData,
+      hasUnsyncedChanges: boolean
+    ) => {
+      await storage.saveEncryptedVaultSnapshot(userId, mek, {
+        version,
+        vaultData,
+        hasUnsyncedChanges,
+        updatedAt: new Date().toISOString(),
+      });
+    };
+
+    const canonicalItemsDigest = (data: VaultData): string => {
+      const items = vaultDataToItems(data).map(({ updatedAt: _u, ...rest }) => rest);
+      return JSON.stringify(items);
+    };
+
+    const resolveVaultOnUnlock = async (
+      apiUrl: string,
+      token: string,
+      userId: string,
+      mek: Uint8Array
+    ) => {
+      const localInspect = await storage.inspectEncryptedVaultSnapshot(userId, mek);
+      const local = localInspect.snapshot;
+      try {
+        const remote = await fetchAndDecryptRemote(apiUrl, token, mek);
+        if (local && (local.hasUnsyncedChanges || local.version > remote.version)) {
+          // If server version moved ahead while local also had unsynced flag, check if data already matches
+          if (remote.version > local.version) {
+            if (canonicalItemsDigest(local.vaultData) === canonicalItemsDigest(remote.vaultData)) {
+              await persistLocalSnapshot(userId, mek, remote.version, remote.vaultData, false).catch(() => {});
+              return {
+                version: remote.version,
+                vaultData: remote.vaultData,
+                items: remote.items,
+                syncState: 'synced' as const,
+                syncFailureKind: 'none' as const,
+                syncError: null as string | null,
+                hasUnsyncedChanges: false,
+              };
+            }
+            return {
+              version: remote.version,
+              vaultData: local.vaultData,
+              items: vaultDataToItems(local.vaultData),
+              syncState: 'conflict' as const,
+              syncFailureKind: 'conflict' as const,
+              syncError: 'Remote vault changed on another device while local changes were pending. Choose Remote or Local version.' as string | null,
+              hasUnsyncedChanges: true,
+            };
+          }
+          return {
+            version: remote.version,
+            vaultData: local.vaultData,
+            items: vaultDataToItems(local.vaultData),
+            syncState: 'offline_pending' as const,
+            syncFailureKind: 'offline' as const,
+            syncError: null as string | null,
+            hasUnsyncedChanges: true,
+          };
+        }
+        await persistLocalSnapshot(userId, mek, remote.version, remote.vaultData, false).catch(() => {});
+        return {
+          version: remote.version,
+          vaultData: remote.vaultData,
+          items: remote.items,
+          syncState: 'synced' as const,
+          syncFailureKind: 'none' as const,
+          syncError: null as string | null,
+          hasUnsyncedChanges: false,
+        };
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          throw err;
+        }
+        if (local) {
+          const classified = classifySyncFailure(err);
+          return {
+            version: local.version,
+            vaultData: local.vaultData,
+            items: vaultDataToItems(local.vaultData),
+            syncState: local.hasUnsyncedChanges ? classified.syncState : ('synced' as const),
+            syncFailureKind: local.hasUnsyncedChanges ? classified.syncFailureKind : ('none' as const),
+            syncError: local.hasUnsyncedChanges ? classified.message : (null as string | null),
+            hasUnsyncedChanges: local.hasUnsyncedChanges,
+          };
+        }
+        if (localInspect.decryptionFailed) {
+          throw new Error('Decryption failed: wrong Master Password or tampered local vault snapshot');
+        }
+        throw err;
+      }
+    };
+
+    const pushVaultData = async (nextData: VaultData, options: { strictLocalWrite?: boolean } = {}) => {
+      const snapshotState = get();
+      if (!snapshotState.token || !snapshotState.activeMek) {
         throw new Error('Vault must be unlocked before saving changes');
       }
 
+      const prevSnapshot = {
+        vaultData: snapshotState.vaultData,
+        items: snapshotState.items,
+        vaultVersion: snapshotState.vaultVersion,
+        syncState: snapshotState.syncState,
+        syncFailureKind: snapshotState.syncFailureKind,
+        syncError: snapshotState.syncError,
+        hasUnsyncedChanges: snapshotState.hasUnsyncedChanges,
+        lastSyncedAt: snapshotState.lastSyncedAt,
+      };
+
       const nextItems = vaultDataToItems(nextData);
+      if (snapshotState.user) {
+        try {
+          await persistLocalSnapshot(
+            snapshotState.user.id,
+            snapshotState.activeMek,
+            snapshotState.vaultVersion,
+            nextData,
+            true
+          );
+        } catch (localErr) {
+          if (options.strictLocalWrite) {
+            throw new Error(
+              localErr instanceof Error
+                ? `Storage permission or access failure: ${localErr.message}`
+                : 'Storage permission or access failure while saving encrypted vault'
+            );
+          }
+        }
+      }
+
       set({
         vaultData: nextData,
         items: nextItems,
         syncState: 'syncing',
+        syncFailureKind: 'none',
         syncError: null,
         hasUnsyncedChanges: true,
       });
 
-      const envelope = encryptVault(nextData, state.activeMek);
+      const envelope = encryptVault(nextData, snapshotState.activeMek);
       const payload = packRemoteVaultPayload(envelope);
 
       try {
         const updated = await api.updateVault(
-          state.settings.apiUrl,
-          state.token,
-          state.vaultVersion,
+          snapshotState.settings.apiUrl,
+          snapshotState.token,
+          snapshotState.vaultVersion,
           payload
         );
+        if (snapshotState.user && get().activeMek) {
+          await persistLocalSnapshot(
+            snapshotState.user.id,
+            get().activeMek!,
+            updated.version,
+            nextData,
+            false
+          ).catch(() => {});
+        }
         set({
           vaultVersion: updated.version,
           lastSyncedAt: new Date().toISOString(),
           syncState: 'synced',
+          syncFailureKind: 'none',
           syncError: null,
           hasUnsyncedChanges: false,
         });
@@ -222,10 +451,13 @@ export function createMobileStore(
           await handleSessionExpired();
           throw err;
         }
-        if (err instanceof ApiError && err.status === 409) {
+        const classified = classifySyncFailure(err);
+        if (classified.syncFailureKind === 'conflict') {
           set({
             syncState: 'conflict',
-            syncError: 'Remote vault changed on another device. Choose Remote or Local version.',
+            syncFailureKind: 'conflict',
+            syncError: classified.message,
+            hasUnsyncedChanges: true,
           });
           await sendPrivacySafeSecurityAlert(
             get().settings.notificationPrefs,
@@ -235,15 +467,23 @@ export function createMobileStore(
           );
           throw err;
         }
+        if (options.strictLocalWrite && !snapshotState.user) {
+          set(prevSnapshot);
+          throw err;
+        }
         set({
-          syncState: 'offline_pending',
-          syncError: getErrMessage(err),
+          syncState: classified.syncState,
+          syncFailureKind: classified.syncFailureKind,
+          syncError: classified.message,
+          hasUnsyncedChanges: true,
         });
         await sendPrivacySafeSecurityAlert(
           get().settings.notificationPrefs,
           'syncAlerts',
-          'Vaultify Sync Pending',
-          'Your encrypted changes are saved in memory and waiting to sync.'
+          classified.syncFailureKind === 'offline'
+            ? 'Vaultify Offline Sync Pending'
+            : 'Vaultify Server Sync Deferred',
+          'Your encrypted changes are saved locally and waiting to sync.'
         );
       }
     };
@@ -263,6 +503,7 @@ export function createMobileStore(
       items: [],
       lastSyncedAt: null,
       syncState: 'idle',
+      syncFailureKind: 'none',
       syncError: null,
       hasUnsyncedChanges: false,
 
@@ -274,32 +515,41 @@ export function createMobileStore(
       activeMek: null,
 
       bootstrap: async () => {
-        const [settings, session, bio, hasWrapped] = await Promise.all([
-          storage.loadSettings(),
-          storage.getSession(),
-          storage.getBiometricAvailability(),
-          storage.hasWrappedBiometricKey(),
-        ]);
+        try {
+          const [settings, session, bio, hasWrapped] = await Promise.all([
+            storage.loadSettings(),
+            storage.getSession(),
+            storage.getBiometricAvailability(),
+            storage.hasWrappedBiometricKey(),
+          ]);
 
-        if (!session) {
+          if (!session) {
+            set({
+              status: 'logged_out',
+              settings,
+              biometricAvailable: bio.available,
+              biometricWrappedReady: hasWrapped,
+            });
+            return;
+          }
+
           set({
-            status: 'logged_out',
+            status: 'locked',
             settings,
+            token: session.token,
+            authSalt: session.authSalt,
+            user: session.user,
             biometricAvailable: bio.available,
             biometricWrappedReady: hasWrapped,
           });
-          return;
+        } catch {
+          set({
+            status: 'logged_out',
+            settings: { ...DEFAULT_MOBILE_SETTINGS },
+            biometricAvailable: false,
+            biometricWrappedReady: false,
+          });
         }
-
-        set({
-          status: 'locked',
-          settings,
-          token: session.token,
-          authSalt: session.authSalt,
-          user: session.user,
-          biometricAvailable: bio.available,
-          biometricWrappedReady: hasWrapped,
-        });
       },
 
       refreshBiometricStatus: async () => {
@@ -315,9 +565,16 @@ export function createMobileStore(
 
       updateSettings: async (partial) => {
         const current = get().settings;
+        const nextApiUrl =
+          partial.apiUrl !== undefined
+            ? partial.apiUrl.trim()
+              ? validateApiBaseUrl(partial.apiUrl)
+              : ''
+            : current.apiUrl;
         const next: MobileSettings = {
           ...current,
           ...partial,
+          apiUrl: nextApiUrl,
           notificationPrefs: {
             ...current.notificationPrefs,
             ...(partial.notificationPrefs || {}),
@@ -327,7 +584,7 @@ export function createMobileStore(
         set({ settings: next });
 
         const { token } = get();
-        if (partial.notificationPrefs && token) {
+        if (partial.notificationPrefs && token && next.apiUrl) {
           api.updateNotificationPreferences(next.apiUrl, token, next.notificationPrefs).catch(() => {});
         }
       },
@@ -340,31 +597,73 @@ export function createMobileStore(
         set({ clipboardBanner: msg });
       },
 
-      register: async ({ name, email, masterPassword }) => {
-        const apiUrl = get().settings.apiUrl;
-        const normalizedEmail = email.trim().toLowerCase();
-        const saltBytes = generateSalt(32);
-        const saltB64 = bytesToBase64(saltBytes);
+      register: async ({ name, email, masterPassword, onProgress }) => {
+        if (registrationInFlight) {
+          logRegistrationStage('store.register.duplicate_rejected');
+          throw new Error('Registration is already in progress. Please wait.');
+        }
 
-        const [{ authProofHashHex }, mek] = await Promise.all([
-          deriveAuthenticationCredential(masterPassword, saltBytes),
-          deriveEncryptionKeyBytes(masterPassword, saltBytes),
-        ]);
+        logRegistrationStage('store.register.start');
+        const apiUrl = validateApiBaseUrl(get().settings.apiUrl);
+        logRegistrationStage('store.register.url_validated', {
+          origin: getOriginForDisplay(apiUrl),
+        });
+
+        const trimmedName = name.trim();
+        const normalizedEmail = email.trim().toLowerCase();
+        if (trimmedName.length < 2) {
+          throw new Error('Full Name must be at least 2 characters');
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+          throw new Error('Enter a valid email address');
+        }
+        if (!masterPassword || masterPassword.length < 12) {
+          throw new Error('Master Password must be at least 12 characters');
+        }
+
+        registrationInFlight = true;
+        let saltBytes: Uint8Array | null = null;
+        let mek: Uint8Array | null = null;
 
         try {
-          await api.register(apiUrl, {
-            name: name.trim(),
-            email: normalizedEmail,
-            authSalt: saltB64,
-            authVerifier: authProofHashHex,
+          saltBytes = generateSalt(32);
+          const saltB64 = bytesToBase64(saltBytes);
+          logRegistrationStage('store.register.salt_generated', { byteLength: saltBytes.byteLength });
+
+          onProgress?.('Deriving local zero-knowledge keys (PBKDF2 600,000 iterations)...');
+          const kdfStart = Date.now();
+          logRegistrationStage('store.register.kdf_started', { iterations: 600000 });
+          const [authCred, derivedMek] = await Promise.all([
+            deriveAuthenticationCredential(masterPassword, saltBytes),
+            deriveEncryptionKeyBytes(masterPassword, saltBytes),
+          ]);
+          mek = derivedMek;
+          logRegistrationStage('store.register.kdf_completed', {
+            durationMs: Date.now() - kdfStart,
           });
 
+          onProgress?.('Creating account on Vaultify server...');
+          logRegistrationStage('store.register.api_register_send');
+          await api.register(apiUrl, {
+            name: trimmedName,
+            email: normalizedEmail,
+            authSalt: saltB64,
+            authVerifier: authCred.authProofHashHex,
+          });
+          logRegistrationStage('store.register.api_register_ok');
+
+          onProgress?.('Verifying challenge & initializing encrypted vault...');
           const ch = await api.requestChallenge(apiUrl, normalizedEmail);
-          const clientResponse = computeChallengeResponse(authProofHashHex, ch.challenge);
+          logRegistrationStage('store.register.challenge_ok');
+          const clientResponse = computeChallengeResponse(authCred.authProofHashHex, ch.challenge);
           const loginRes = await api.login(apiUrl, {
             email: normalizedEmail,
             challenge: ch.challenge,
             clientResponse,
+          });
+          logRegistrationStage('store.register.login_ok', {
+            hasToken: Boolean(loginRes.token),
+            hasUser: Boolean(loginRes.user),
           });
 
           if (!loginRes.token || !loginRes.user) {
@@ -374,11 +673,30 @@ export function createMobileStore(
           const emptyVault = createEmptyVaultData();
           const envelope = encryptVault(emptyVault, mek);
           const payload = packRemoteVaultPayload(envelope);
-          const updatedVault = await api.updateVault(apiUrl, loginRes.token, 1, payload).catch(() => ({
-            version: 1,
-          }));
+          let syncedInitialVault = true;
+          const updatedVault = await api
+            .updateVault(apiUrl, loginRes.token, 1, payload)
+            .catch((vaultErr) => {
+              if (vaultErr instanceof ApiError && vaultErr.status === 401) {
+                throw vaultErr;
+              }
+              syncedInitialVault = false;
+              return { version: 1 };
+            });
+          logRegistrationStage('store.register.vault_sync', {
+            synced: syncedInitialVault,
+            version: updatedVault.version || 1,
+          });
 
           await storage.saveSession(loginRes.token, saltB64, loginRes.user);
+          await persistLocalSnapshot(
+            loginRes.user.id,
+            mek,
+            updatedVault.version || 1,
+            emptyVault,
+            !syncedInitialVault
+          ).catch(() => {});
+          logRegistrationStage('store.register.session_saved');
 
           set({
             status: 'unlocked',
@@ -389,35 +707,73 @@ export function createMobileStore(
             vaultVersion: updatedVault.version || 1,
             vaultData: emptyVault,
             items: [],
-            lastSyncedAt: new Date().toISOString(),
-            syncState: 'synced',
+            lastSyncedAt: syncedInitialVault ? new Date().toISOString() : null,
+            syncState: syncedInitialVault ? 'synced' : 'offline_pending',
+            hasUnsyncedChanges: !syncedInitialVault,
             syncError: null,
             lastActivityAt: Date.now(),
           });
+          mek = null;
+          logRegistrationStage('store.register.complete');
         } catch (err) {
+          logRegistrationStage('store.register.error', {
+            message: err instanceof Error ? err.message : 'Unexpected registration error',
+          });
           scrubBytes(mek);
           throw err;
+        } finally {
+          scrubBytes(saltBytes);
+          registrationInFlight = false;
+          logRegistrationStage('store.register.finally');
         }
       },
 
       login: async ({ email, masterPassword }) => {
-        const apiUrl = get().settings.apiUrl;
+        const apiUrl = validateApiBaseUrl(get().settings.apiUrl);
         const normalizedEmail = email.trim().toLowerCase();
+        if (!masterPassword) {
+          throw new Error('Master password is required');
+        }
+        logAuthStage('login.start', {
+          origin: getOriginForDisplay(apiUrl),
+          hasEmail: Boolean(normalizedEmail),
+        });
         const ch = await api.requestChallenge(apiUrl, normalizedEmail);
         const saltB64 = ch.authSalt || ch.salt || '';
         if (!saltB64) {
           throw new Error('Missing authentication salt from server challenge');
         }
         const saltBytes = base64ToBytes(saltB64);
+        logAuthStage('login.challenge_received', {
+          saltCharLength: saltB64.length,
+          saltByteLength: saltBytes.byteLength,
+          challengeLength: ch.challenge.length,
+          twoFactorRequired: Boolean(ch.twoFactorRequired),
+        });
 
+        const kdfEngine = getActivePbkdf2Engine();
+        const kdfStart = Date.now();
+        logAuthStage('login.kdf_started', {
+          iterations: CRYPTO_CONSTANTS.DEFAULT_PBKDF2_ITERATIONS,
+          kdfEngine,
+        });
         const [{ authProofHashHex }, mek] = await Promise.all([
           deriveAuthenticationCredential(masterPassword, saltBytes),
           deriveEncryptionKeyBytes(masterPassword, saltBytes),
         ]);
+        logAuthStage('login.kdf_completed', {
+          durationMs: Date.now() - kdfStart,
+          kdfEngine,
+          authProofHexLength: authProofHashHex.length,
+          mekByteLength: mek.byteLength,
+        });
 
         let transferredMek = false;
         try {
           const clientResponse = computeChallengeResponse(authProofHashHex, ch.challenge);
+          logAuthStage('login.verify_send', {
+            clientResponseHexLength: clientResponse.length,
+          });
           let res;
           try {
             res = await api.login(apiUrl, {
@@ -433,6 +789,7 @@ export function createMobileStore(
                 det?.details?.twoFactorToken ||
                 det?.twoFactorToken;
               if (twoFactorToken) {
+                logAuthStage('login.requires_2fa');
                 transferredMek = true;
                 set({
                   status: 'requires_2fa',
@@ -445,11 +802,17 @@ export function createMobileStore(
                 });
                 return 'requires_2fa';
               }
+              logAuthStage('login.rejected', {
+                status: loginErr.status,
+                code: loginErr.code,
+                message: loginErr.message,
+              });
             }
             throw loginErr;
           }
 
           if (res.requires2FA && res.twoFactorToken) {
+            logAuthStage('login.requires_2fa');
             transferredMek = true;
             set({
               status: 'requires_2fa',
@@ -467,9 +830,13 @@ export function createMobileStore(
             throw new Error('Missing mobile session token from server');
           }
 
-          const remote = await fetchAndDecryptRemote(apiUrl, res.token, mek);
+          const resolved = await resolveVaultOnUnlock(apiUrl, res.token, res.user.id, mek);
           await storage.saveSession(res.token, saltB64, res.user);
           transferredMek = true;
+          logAuthStage('login.complete', {
+            vaultVersion: resolved.version,
+            itemCount: resolved.items.length,
+          });
 
           set({
             status: 'unlocked',
@@ -478,15 +845,22 @@ export function createMobileStore(
             authSalt: saltB64,
             pending2FA: null,
             activeMek: mek,
-            vaultVersion: remote.version,
-            vaultData: remote.vaultData,
-            items: remote.items,
-            lastSyncedAt: new Date().toISOString(),
-            syncState: 'synced',
-            syncError: null,
-            hasUnsyncedChanges: false,
+            vaultVersion: resolved.version,
+            vaultData: resolved.vaultData,
+            items: resolved.items,
+            lastSyncedAt: resolved.syncState === 'synced' ? new Date().toISOString() : get().lastSyncedAt,
+            syncState: resolved.syncState,
+            syncFailureKind: resolved.syncFailureKind,
+            syncError: resolved.syncError,
+            hasUnsyncedChanges: resolved.hasUnsyncedChanges,
             lastActivityAt: Date.now(),
           });
+
+          if (resolved.hasUnsyncedChanges && resolved.syncState !== 'conflict') {
+            Promise.resolve()
+              .then(() => get().syncVault())
+              .catch(() => {});
+          }
 
           await sendPrivacySafeSecurityAlert(
             get().settings.notificationPrefs,
@@ -498,7 +872,14 @@ export function createMobileStore(
           return 'unlocked';
         } catch (err) {
           if (!transferredMek) scrubBytes(mek);
+          logAuthStage('login.error', {
+            status: err instanceof ApiError ? err.status : undefined,
+            code: err instanceof ApiError ? err.code : undefined,
+            message: err instanceof Error ? err.message : 'Unable to sign in',
+          });
           throw err;
+        } finally {
+          scrubBytes(saltBytes);
         }
       },
 
@@ -507,71 +888,130 @@ export function createMobileStore(
         if (!pending2FA || !authSalt) {
           throw new Error('No pending 2FA challenge');
         }
+        logAuthStage('2fa.start', { mode: recoveryCode ? 'recovery' : 'totp' });
 
-        const res = recoveryCode
-          ? await api.verifyRecoveryCode(settings.apiUrl, {
-              twoFactorToken: pending2FA.twoFactorToken,
-              recoveryCode,
-            })
-          : await api.verify2FA(settings.apiUrl, {
-              twoFactorToken: pending2FA.twoFactorToken,
-              code: code || '',
-            });
+        try {
+          const res = recoveryCode
+            ? await api.verifyRecoveryCode(settings.apiUrl, {
+                twoFactorToken: pending2FA.twoFactorToken,
+                recoveryCode,
+              })
+            : await api.verify2FA(settings.apiUrl, {
+                twoFactorToken: pending2FA.twoFactorToken,
+                code: code || '',
+              });
 
-        if (!res.token || !res.user) {
-          throw new Error('2FA verification did not return a session token');
+          if (!res.token || !res.user) {
+            throw new Error('2FA verification did not return a session token');
+          }
+
+          const resolved = await resolveVaultOnUnlock(
+            settings.apiUrl,
+            res.token,
+            res.user.id,
+            pending2FA.pendingMek
+          );
+          await storage.saveSession(res.token, authSalt, res.user);
+          logAuthStage('2fa.complete', {
+            vaultVersion: resolved.version,
+            itemCount: resolved.items.length,
+          });
+
+          set({
+            status: 'unlocked',
+            user: res.user,
+            token: res.token,
+            pending2FA: null,
+            activeMek: pending2FA.pendingMek,
+            vaultVersion: resolved.version,
+            vaultData: resolved.vaultData,
+            items: resolved.items,
+            lastSyncedAt: resolved.syncState === 'synced' ? new Date().toISOString() : get().lastSyncedAt,
+            syncState: resolved.syncState,
+            syncFailureKind: resolved.syncFailureKind,
+            syncError: resolved.syncError,
+            hasUnsyncedChanges: resolved.hasUnsyncedChanges,
+            lastActivityAt: Date.now(),
+          });
+
+          if (resolved.hasUnsyncedChanges && resolved.syncState !== 'conflict') {
+            Promise.resolve()
+              .then(() => get().syncVault())
+              .catch(() => {});
+          }
+        } catch (err) {
+          logAuthStage('2fa.error', {
+            status: err instanceof ApiError ? err.status : undefined,
+            message: err instanceof Error ? err.message : '2FA verification failed',
+          });
+          throw err;
         }
-
-        const remote = await fetchAndDecryptRemote(
-          settings.apiUrl,
-          res.token,
-          pending2FA.pendingMek
-        );
-        await storage.saveSession(res.token, authSalt, res.user);
-
-        set({
-          status: 'unlocked',
-          user: res.user,
-          token: res.token,
-          pending2FA: null,
-          activeMek: pending2FA.pendingMek,
-          vaultVersion: remote.version,
-          vaultData: remote.vaultData,
-          items: remote.items,
-          lastSyncedAt: new Date().toISOString(),
-          syncState: 'synced',
-          syncError: null,
-          hasUnsyncedChanges: false,
-          lastActivityAt: Date.now(),
-        });
       },
 
       unlockWithMasterPassword: async (masterPassword) => {
-        const { token, authSalt, settings } = get();
-        if (!token || !authSalt) {
+        const { token, authSalt, settings, user } = get();
+        if (!token || !authSalt || !user) {
           throw new Error('No active session. Please sign in.');
         }
+        if (!masterPassword) {
+          throw new Error('Master password is required');
+        }
 
-        const mek = await deriveEncryptionKeyBytes(masterPassword, base64ToBytes(authSalt));
+        const saltBytes = base64ToBytes(authSalt);
+        const kdfEngine = getActivePbkdf2Engine();
+        const kdfStart = Date.now();
+        logAuthStage('unlock.start', {
+          saltCharLength: authSalt.length,
+          saltByteLength: saltBytes.byteLength,
+          iterations: CRYPTO_CONSTANTS.DEFAULT_PBKDF2_ITERATIONS,
+          kdfEngine,
+        });
+        let mek: Uint8Array | null = null;
         try {
-          const remote = await fetchAndDecryptRemote(settings.apiUrl, token, mek);
+          mek = await deriveEncryptionKeyBytes(masterPassword, saltBytes);
+          logAuthStage('unlock.kdf_completed', {
+            durationMs: Date.now() - kdfStart,
+            kdfEngine,
+            mekByteLength: mek.byteLength,
+          });
+          const resolved = await resolveVaultOnUnlock(settings.apiUrl, token, user.id, mek);
+          logAuthStage('unlock.complete', {
+            syncState: resolved.syncState,
+            vaultVersion: resolved.version,
+            itemCount: resolved.items.length,
+          });
           set({
             status: 'unlocked',
             activeMek: mek,
-            vaultVersion: remote.version,
-            vaultData: remote.vaultData,
-            items: remote.items,
-            lastSyncedAt: new Date().toISOString(),
-            syncState: 'synced',
-            syncError: null,
+            vaultVersion: resolved.version,
+            vaultData: resolved.vaultData,
+            items: resolved.items,
+            lastSyncedAt: resolved.syncState === 'synced' ? new Date().toISOString() : get().lastSyncedAt,
+            syncState: resolved.syncState,
+            syncFailureKind: resolved.syncFailureKind,
+            syncError: resolved.syncError,
+            hasUnsyncedChanges: resolved.hasUnsyncedChanges,
             lastActivityAt: Date.now(),
           });
+          if (resolved.hasUnsyncedChanges && resolved.syncState !== 'conflict') {
+            Promise.resolve()
+              .then(() => get().syncVault())
+              .catch(() => {});
+          }
         } catch (err) {
           scrubBytes(mek);
           if (err instanceof ApiError && err.status === 401) {
+            logAuthStage('unlock.session_expired', { status: 401 });
             await handleSessionExpired();
+          } else {
+            logAuthStage('unlock.error', {
+              status: err instanceof ApiError ? err.status : undefined,
+              message: err instanceof Error ? err.message : 'Unlock failed',
+            });
           }
           throw err;
+        } finally {
+          scrubBytes(saltBytes);
         }
       },
 
@@ -583,18 +1023,25 @@ export function createMobileStore(
 
         const mek = await storage.unlockWithBiometrics(user.id);
         try {
-          const remote = await fetchAndDecryptRemote(settings.apiUrl, token, mek);
+          const resolved = await resolveVaultOnUnlock(settings.apiUrl, token, user.id, mek);
           set({
             status: 'unlocked',
             activeMek: mek,
-            vaultVersion: remote.version,
-            vaultData: remote.vaultData,
-            items: remote.items,
-            lastSyncedAt: new Date().toISOString(),
-            syncState: 'synced',
-            syncError: null,
+            vaultVersion: resolved.version,
+            vaultData: resolved.vaultData,
+            items: resolved.items,
+            lastSyncedAt: resolved.syncState === 'synced' ? new Date().toISOString() : get().lastSyncedAt,
+            syncState: resolved.syncState,
+            syncFailureKind: resolved.syncFailureKind,
+            syncError: resolved.syncError,
+            hasUnsyncedChanges: resolved.hasUnsyncedChanges,
             lastActivityAt: Date.now(),
           });
+          if (resolved.hasUnsyncedChanges && resolved.syncState !== 'conflict') {
+            Promise.resolve()
+              .then(() => get().syncVault())
+              .catch(() => {});
+          }
         } catch (err) {
           scrubBytes(mek);
           if (err instanceof ApiError && err.status === 401) {
@@ -640,11 +1087,14 @@ export function createMobileStore(
       },
 
       logout: async () => {
-        const { token, settings } = get();
+        const { token, settings, user } = get();
         if (token) {
           await api.logout(settings.apiUrl, token).catch(() => {});
         }
         scrubActiveMek();
+        if (user) {
+          await storage.clearEncryptedVaultSnapshot(user.id).catch(() => {});
+        }
         await storage.clearSession();
         set({
           status: 'logged_out',
@@ -668,99 +1118,205 @@ export function createMobileStore(
       },
 
       syncVault: async () => {
-        const { token, activeMek, settings, hasUnsyncedChanges, vaultData } = get();
-        if (!token || !activeMek) return;
+        return enqueueSyncOperation(async () => {
+          const current = get();
+          if (!current.token || !current.activeMek) return;
 
-        if (hasUnsyncedChanges && vaultData) {
-          await pushVaultData(vaultData);
-          return;
-        }
+          if (current.hasUnsyncedChanges && current.vaultData) {
+            await pushVaultData(current.vaultData);
+            return;
+          }
 
-        set({ syncState: 'syncing', syncError: null });
-        try {
+          set({ syncState: 'syncing', syncFailureKind: 'none', syncError: null });
+          try {
+            const remote = await fetchAndDecryptRemote(
+              current.settings.apiUrl,
+              current.token,
+              current.activeMek
+            );
+            if (current.user) {
+              await persistLocalSnapshot(
+                current.user.id,
+                current.activeMek,
+                remote.version,
+                remote.vaultData,
+                false
+              ).catch(() => {});
+            }
+            set({
+              vaultVersion: remote.version,
+              vaultData: remote.vaultData,
+              items: remote.items,
+              lastSyncedAt: new Date().toISOString(),
+              syncState: 'synced',
+              syncFailureKind: 'none',
+              syncError: null,
+              hasUnsyncedChanges: false,
+            });
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 401) {
+              await handleSessionExpired();
+              return;
+            }
+            const classified = classifySyncFailure(err);
+            set({
+              syncState: classified.syncFailureKind === 'offline' ? 'offline_pending' : 'error',
+              syncFailureKind: classified.syncFailureKind,
+              syncError: classified.message,
+            });
+          }
+        });
+      },
+
+      saveItem: async (rawItem) => {
+        return enqueueSyncOperation(async () => {
+          const { vaultData, items } = get();
+          const validated = validateVaultItem({
+            ...rawItem,
+            updatedAt: new Date().toISOString(),
+          });
+          const exists = items.some((i) => i.id === validated.id);
+          const nextItems = exists
+            ? items.map((i) => (i.id === validated.id ? validated : i))
+            : [validated, ...items];
+          const nextData = itemsToVaultData(nextItems, vaultData?.metadata);
+          await pushVaultData(nextData);
+        });
+      },
+
+      deleteItem: async (id) => {
+        return enqueueSyncOperation(async () => {
+          const { vaultData, items } = get();
+          const nextItems = items.filter((i) => i.id !== id);
+          const nextData = itemsToVaultData(nextItems, vaultData?.metadata);
+          await pushVaultData(nextData);
+        });
+      },
+
+      importItems: async (imported) => {
+        const res = await get().restoreBackup({ items: imported, mode: 'merge' });
+        return { added: res.added, updated: res.updated };
+      },
+
+      restoreBackup: async ({ items: imported, mode = 'merge' }) => {
+        return enqueueSyncOperation(async () => {
+          const state = get();
+          if (state.status !== 'unlocked' || !state.activeMek || !state.user || !state.token) {
+            throw new Error('Vault must be unlocked before restoring a backup.');
+          }
+
+          const validatedImported = imported.map((raw) => validateVaultItem(raw));
+          if (validatedImported.length === 0) {
+            throw new Error('No records found in backup.');
+          }
+
+          const prevVaultData = state.vaultData;
+          const prevItems = state.items;
+          const prevVersion = state.vaultVersion;
+          const prevSyncState = state.syncState;
+          const prevUnsynced = state.hasUnsyncedChanges;
+          const prevLastSyncedAt = state.lastSyncedAt;
+
+          const map =
+            mode === 'replace'
+              ? new Map<string, VaultItem>()
+              : new Map(prevItems.map((item) => [item.id, item]));
+          let added = 0;
+          let updated = 0;
+
+          for (const clean of validatedImported) {
+            if (map.has(clean.id)) {
+              updated += 1;
+            } else {
+              added += 1;
+            }
+            map.set(clean.id, clean);
+          }
+
+          const stagedItems = Array.from(map.values());
+          const stagedData = itemsToVaultData(stagedItems, prevVaultData?.metadata);
+
+          // Stage & commit atomically to encrypted local storage first; roll back cleanly on failure
+          try {
+            await persistLocalSnapshot(state.user.id, state.activeMek, prevVersion, stagedData, true);
+            const reloaded = await storage.loadEncryptedVaultSnapshot(state.user.id, state.activeMek);
+            if (!reloaded) {
+              throw new Error('Failed to reload restored vault from persistent storage');
+            }
+            const reloadedItems = vaultDataToItems(reloaded.vaultData);
+            set({
+              vaultData: reloaded.vaultData,
+              items: reloadedItems,
+              lastActivityAt: Date.now(),
+            });
+          } catch (err) {
+            if (prevVaultData) {
+              await persistLocalSnapshot(
+                state.user.id,
+                state.activeMek,
+                prevVersion,
+                prevVaultData,
+                prevUnsynced
+              ).catch(() => {});
+            }
+            set({
+              vaultData: prevVaultData,
+              items: prevItems,
+              vaultVersion: prevVersion,
+              syncState: prevSyncState,
+              hasUnsyncedChanges: prevUnsynced,
+              lastSyncedAt: prevLastSyncedAt,
+            });
+            throw new Error(
+              err instanceof Error
+                ? `Restore failed; existing vault data was preserved (${err.message}).`
+                : 'Restore failed; existing vault data was preserved.'
+            );
+          }
+
+          await pushVaultData(stagedData, { strictLocalWrite: true });
+
+          return {
+            added,
+            updated,
+            total: get().items.length,
+            synced: get().syncState === 'synced',
+          };
+        });
+      },
+
+      resolveConflictUseRemote: async () => {
+        return enqueueSyncOperation(async () => {
+          const { token, activeMek, settings, user } = get();
+          if (!token || !activeMek) return;
+          set({ syncState: 'syncing', syncFailureKind: 'none', syncError: null });
           const remote = await fetchAndDecryptRemote(settings.apiUrl, token, activeMek);
+          if (user) {
+            await persistLocalSnapshot(user.id, activeMek, remote.version, remote.vaultData, false).catch(
+              () => {}
+            );
+          }
           set({
             vaultVersion: remote.version,
             vaultData: remote.vaultData,
             items: remote.items,
             lastSyncedAt: new Date().toISOString(),
             syncState: 'synced',
+            syncFailureKind: 'none',
             syncError: null,
+            hasUnsyncedChanges: false,
           });
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 401) {
-            await handleSessionExpired();
-            return;
-          }
-          set({
-            syncState: 'error',
-            syncError: getErrMessage(err),
-          });
-        }
-      },
-
-      saveItem: async (rawItem) => {
-        const { vaultData, items } = get();
-        const validated = validateVaultItem({
-          ...rawItem,
-          updatedAt: new Date().toISOString(),
-        });
-        const exists = items.some((i) => i.id === validated.id);
-        const nextItems = exists
-          ? items.map((i) => (i.id === validated.id ? validated : i))
-          : [validated, ...items];
-        const nextData = itemsToVaultData(nextItems, vaultData?.metadata);
-        await pushVaultData(nextData);
-      },
-
-      deleteItem: async (id) => {
-        const { vaultData, items } = get();
-        const nextItems = items.filter((i) => i.id !== id);
-        const nextData = itemsToVaultData(nextItems, vaultData?.metadata);
-        await pushVaultData(nextData);
-      },
-
-      importItems: async (imported) => {
-        const { vaultData, items } = get();
-        const map = new Map(items.map((item) => [item.id, item]));
-        let added = 0;
-        let updated = 0;
-        for (const raw of imported) {
-          const clean = validateVaultItem(raw);
-          if (map.has(clean.id)) {
-            updated += 1;
-          } else {
-            added += 1;
-          }
-          map.set(clean.id, clean);
-        }
-        const nextData = itemsToVaultData(Array.from(map.values()), vaultData?.metadata);
-        await pushVaultData(nextData);
-        return { added, updated };
-      },
-
-      resolveConflictUseRemote: async () => {
-        const { token, activeMek, settings } = get();
-        if (!token || !activeMek) return;
-        set({ syncState: 'syncing', syncError: null });
-        const remote = await fetchAndDecryptRemote(settings.apiUrl, token, activeMek);
-        set({
-          vaultVersion: remote.version,
-          vaultData: remote.vaultData,
-          items: remote.items,
-          lastSyncedAt: new Date().toISOString(),
-          syncState: 'synced',
-          syncError: null,
-          hasUnsyncedChanges: false,
         });
       },
 
       resolveConflictForceLocal: async () => {
-        const { token, activeMek, settings, vaultData } = get();
-        if (!token || !activeMek || !vaultData) return;
-        const remote = await api.getVault(settings.apiUrl, token);
-        set({ vaultVersion: remote.version });
-        await pushVaultData(vaultData);
+        return enqueueSyncOperation(async () => {
+          const { token, activeMek, settings, vaultData } = get();
+          if (!token || !activeMek || !vaultData) return;
+          const remote = await api.getVault(settings.apiUrl, token);
+          set({ vaultVersion: remote.version });
+          await pushVaultData(vaultData);
+        });
       },
 
       changeMasterPassword: async ({ currentPassword, newPassword }) => {
@@ -803,6 +1359,9 @@ export function createMobileStore(
           if (oldMek) scrubBytes(oldMek);
 
           await storage.saveSession(token, newSaltB64, user);
+          await persistLocalSnapshot(user.id, newMek, res.vaultVersion, snapshot, false).catch(
+            () => {}
+          );
 
           if (settings.biometricEnabled && (await storage.hasWrappedBiometricKey())) {
             await storage.enableBiometricUnlock(user.id, newMek).catch(async () => {

@@ -79,3 +79,7 @@ playwright/.cache/
 .eslintcache
 *.tsbuildinfo
 
+# Local migration backups & embedded PostgreSQL logs
+.migration-backups/
+postgres-server.log
+

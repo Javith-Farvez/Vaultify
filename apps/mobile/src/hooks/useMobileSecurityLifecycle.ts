@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { useAppStore } from '../store/useAppStore';
+import {
+  isSystemModalInteractionActive,
+  shouldAutoLockOnAppStateTransition,
+} from '../lib/security/autoLockGuard';
 
 function getScreenCaptureModule(): any {
   try {
@@ -93,7 +97,7 @@ export function useMobileSecurityLifecycle() {
 
     return () => {
       active = false;
-      ScreenCapture.allowScreenCaptureAsync?.('vaultify-mobile-protection').catch(() => {});
+      ScreenCapture.allowScreenCaptureAsync?.('vaultify-mobile-protection').catch(() => { });
     };
   }, [settings.screenshotProtection]);
 
@@ -102,13 +106,25 @@ export function useMobileSecurityLifecycle() {
       const prev = appStateRef.current;
       appStateRef.current = nextState;
 
+      const currentState = useAppStore.getState();
       if (
-        prev === 'active' &&
-        (nextState === 'background' || nextState === 'inactive') &&
-        settings.lockOnBackground &&
-        useAppStore.getState().status === 'unlocked'
+        shouldAutoLockOnAppStateTransition({
+          prevState: prev,
+          nextState,
+          lockOnBackground: settings.lockOnBackground,
+          status: currentState.status,
+          systemModalActive: isSystemModalInteractionActive(),
+        })
       ) {
         lockVault('auto_lock');
+      } else if (nextState === 'active' && currentState.status === 'unlocked') {
+        const idleMs = Date.now() - currentState.lastActivityAt;
+        const limitMs = settings.autoLockMinutes * 60 * 1000;
+        if (idleMs >= limitMs) {
+          lockVault('auto_lock');
+        } else if (currentState.hasUnsyncedChanges) {
+          currentState.syncVault().catch(() => {});
+        }
       }
     });
 

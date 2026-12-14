@@ -1,10 +1,13 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyRound, LayoutDashboard, Settings, Shield, Sparkles } from 'lucide-react-native';
 import { useThemePalette } from '../../src/components/ui';
 
 export default function TabsLayout() {
   const palette = useThemePalette();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(8, insets.bottom);
 
   return (
     <Tabs
@@ -15,8 +18,8 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: palette.tabBarBg,
           borderTopColor: palette.cardBorder,
-          height: 62,
-          paddingBottom: 8,
+          height: 54 + bottomInset,
+          paddingBottom: bottomInset,
           paddingTop: 6,
         },
         tabBarLabelStyle: {

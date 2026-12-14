@@ -4,6 +4,10 @@ import {
   SessionItem,
   UserProfile,
 } from '../types/vault';
+import { getOriginForDisplay, validateApiBaseUrl } from '../lib/network/apiUrl';
+import { logRegistrationStage } from '../lib/diagnostics/devLogger';
+
+export const DEFAULT_API_TIMEOUT_MS = 15000;
 
 export class ApiError extends Error {
   constructor(
@@ -22,7 +26,7 @@ export interface ChallengeResponse {
   authSalt: string;
   salt?: string;
   twoFactorRequired?: boolean;
-  expiresAt: string;
+  expiresAt?: string;
 }
 
 export interface LoginResult {
@@ -44,32 +48,167 @@ export interface RemoteVaultPayload {
 
 export type FetchLike = typeof fetch;
 
+export interface MobileApiClientOptions {
+  timeoutMs?: number;
+  platformOS?: string;
+}
+
+function formatNetworkFailure(err: unknown, normalizedBaseUrl: string): ApiError {
+  const origin = getOriginForDisplay(normalizedBaseUrl);
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const lower = rawMessage.toLowerCase();
+
+  if (
+    (err instanceof Error && err.name === 'AbortError') ||
+    lower.includes('aborted') ||
+    lower.includes('timeout')
+  ) {
+    return new ApiError(
+      `Request timed out reaching the Vaultify server (${origin}). Verify the backend is running, Wi-Fi/cellular access is active, and no firewall is blocking the port.`,
+      0,
+      'REQUEST_TIMEOUT'
+    );
+  }
+
+  if (
+    lower.includes('certificate') ||
+    lower.includes('ssl') ||
+    lower.includes('tls') ||
+    lower.includes('trust anchor')
+  ) {
+    return new ApiError(
+      `Secure HTTPS connection failed for ${origin}. Verify the server SSL/TLS certificate is valid and trusted by Android.`,
+      0,
+      'TLS_ERROR'
+    );
+  }
+
+  if (lower.includes('cleartext')) {
+    return new ApiError(
+      `Android network security blocked plain HTTP traffic to ${origin}. Use an HTTPS server URL or check network configuration.`,
+      0,
+      'CLEARTEXT_BLOCKED'
+    );
+  }
+
+  if (lower.includes('unable to resolve host') || lower.includes('enotfound')) {
+    return new ApiError(
+      `Cannot resolve server hostname (${origin}). Verify the API URL spelling and internet or Wi-Fi connectivity.`,
+      0,
+      'DNS_ERROR'
+    );
+  }
+
+  return new ApiError(
+    `Unable to reach Vaultify server (${origin}). Confirm the backend is running, reachable on your network, and the API URL is correct.`,
+    0,
+    'NETWORK_ERROR'
+  );
+}
+
+function extractValidationDetails(details: unknown): string {
+  if (!Array.isArray(details) || details.length === 0) return '';
+  const messages = details
+    .map((item: any) => {
+      if (!item || typeof item !== 'object') return '';
+      const field = typeof item.field === 'string' && item.field ? `${item.field}: ` : '';
+      const msg = typeof item.message === 'string' ? item.message : '';
+      return msg ? `${field}${msg}` : '';
+    })
+    .filter(Boolean);
+  return messages.join('; ');
+}
+
 export class MobileApiClient {
-  constructor(private fetchFn: FetchLike = fetch) {}
+  private readonly timeoutMs: number;
+  private readonly platformOS?: string;
+
+  constructor(
+    private fetchFn: FetchLike = fetch,
+    options: MobileApiClientOptions = {}
+  ) {
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
+    this.platformOS = options.platformOS;
+  }
 
   private normalizeBaseUrl(apiUrl: string): string {
-    return apiUrl.replace(/\/+$/, '');
+    return validateApiBaseUrl(apiUrl, { platformOS: this.platformOS });
   }
 
   private async request<T>(
     apiUrl: string,
     path: string,
-    options: RequestInit & { token?: string } = {}
+    options: RequestInit & { token?: string; timeoutMs?: number } = {}
   ): Promise<T> {
-    const { token, headers, ...rest } = options;
-    const url = `${this.normalizeBaseUrl(apiUrl)}${path}`;
+    let baseUrl: string;
+    try {
+      baseUrl = this.normalizeBaseUrl(apiUrl);
+    } catch (err) {
+      throw new ApiError(
+        err instanceof Error ? err.message : 'Invalid Vaultify server URL',
+        0,
+        'INVALID_API_URL'
+      );
+    }
+
+    const { token, headers, timeoutMs, signal: externalSignal, ...rest } = options;
+    const url = `${baseUrl}${path}`;
 
     const mergedHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
       'X-Vaultify-Client': 'mobile-app',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(headers as Record<string, string> | undefined),
     };
 
-    const res = await this.fetchFn(url, {
-      ...rest,
-      headers: mergedHeaders,
-    });
+    const effectiveTimeout = timeoutMs ?? this.timeoutMs;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    if (controller && effectiveTimeout > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, effectiveTimeout);
+    }
+
+    if (controller && externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+    }
+
+    const startedAt = Date.now();
+    const method = (rest.method || 'GET').toUpperCase();
+    logRegistrationStage('api.request.start', { method, path, origin: getOriginForDisplay(baseUrl) });
+
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        ...rest,
+        headers: mergedHeaders,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (err) {
+      const apiErr = timedOut
+        ? formatNetworkFailure(new Error('timeout'), baseUrl)
+        : formatNetworkFailure(err, baseUrl);
+      logRegistrationStage('api.request.network_error', {
+        method,
+        path,
+        code: apiErr.code,
+        durationMs: Date.now() - startedAt,
+      });
+      throw apiErr;
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
 
     const text = await res.text();
     let parsed: any = null;
@@ -79,14 +218,41 @@ export class MobileApiClient {
       parsed = null;
     }
 
-    if (!res.ok) {
-      const msg =
-        parsed?.message || parsed?.error?.message || parsed?.error || `HTTP ${res.status}`;
+    if (!res.ok || (parsed && parsed.success === false)) {
+      const baseMsg =
+        parsed?.message ||
+        parsed?.error?.message ||
+        (typeof parsed?.error === 'string' ? parsed.error : null) ||
+        (res.status >= 500
+          ? `Vaultify server error (HTTP ${res.status}). Please try again shortly.`
+          : `Request failed (HTTP ${res.status})`);
+      const detailSummary = extractValidationDetails(parsed?.error?.details ?? parsed?.details);
+      const msg = detailSummary ? `${String(baseMsg)}: ${detailSummary}` : String(baseMsg);
       const code = parsed?.code || parsed?.error?.code;
-      throw new ApiError(String(msg), res.status, code, parsed);
+      logRegistrationStage('api.request.http_error', {
+        method,
+        path,
+        status: res.status,
+        code,
+        durationMs: Date.now() - startedAt,
+      });
+      throw new ApiError(msg, res.status, code, parsed?.error?.details ?? parsed);
     }
 
+    logRegistrationStage('api.request.success', {
+      method,
+      path,
+      status: res.status,
+      durationMs: Date.now() - startedAt,
+    });
     return (parsed && parsed.data !== undefined ? parsed.data : parsed) as T;
+  }
+
+  public checkHealth(apiUrl: string): Promise<{ status?: string; message?: string }> {
+    return this.request(apiUrl, '/health', {
+      method: 'GET',
+      timeoutMs: Math.min(this.timeoutMs, 8000),
+    });
   }
 
   public register(
@@ -148,8 +314,11 @@ export class MobileApiClient {
 
   public setup2FA(apiUrl: string, token: string): Promise<{
     secret: string;
+    otpAuthUrl?: string;
     otpauthUrl: string;
+    qrCodeDataUrl?: string;
     qrDataUrl?: string;
+    recoveryCodes?: string[];
   }> {
     return this.request(apiUrl, '/2fa/setup', {
       method: 'POST',
@@ -162,7 +331,7 @@ export class MobileApiClient {
     apiUrl: string,
     token: string,
     code: string
-  ): Promise<{ enabled: boolean; recoveryCodes: string[] }> {
+  ): Promise<{ success?: boolean; enabled: boolean; message?: string; recoveryCodes?: string[] }> {
     return this.request(apiUrl, '/auth/2fa/enable', {
       method: 'POST',
       token,
@@ -170,7 +339,11 @@ export class MobileApiClient {
     });
   }
 
-  public disable2FA(apiUrl: string, token: string, code: string): Promise<{ enabled: boolean }> {
+  public disable2FA(
+    apiUrl: string,
+    token: string,
+    code: string
+  ): Promise<{ success?: boolean; enabled: boolean; message?: string }> {
     return this.request(apiUrl, '/2fa/disable', {
       method: 'POST',
       token,
@@ -223,7 +396,7 @@ export class MobileApiClient {
     token: string,
     expectedVersion: number,
     encryptedPayload: unknown
-  ): Promise<RemoteVaultPayload> {
+  ): Promise<{ id: string; version: number; updatedAt: string }> {
     return this.request(apiUrl, '/vault', {
       method: 'PUT',
       token,

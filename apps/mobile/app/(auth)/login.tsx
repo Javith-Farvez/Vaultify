@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Controller, useForm } from 'react-hook-form';
@@ -26,6 +26,9 @@ export default function LoginScreen() {
   const palette = useThemePalette();
   const router = useRouter();
   const login = useAppStore((s) => s.login);
+  const apiUrl = useAppStore((s) => s.settings.apiUrl);
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -38,7 +41,12 @@ export default function LoginScreen() {
     defaultValues: { email: '', masterPassword: '' },
   });
 
+  const busy = submitting || isSubmitting;
+
   const onSubmit = async (values: LoginForm) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
     setServerError(null);
     try {
       const outcome = await login(values);
@@ -49,6 +57,9 @@ export default function LoginScreen() {
       }
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Unable to sign in');
+    } finally {
+      setSubmitting(false);
+      submittingRef.current = false;
     }
   };
 
@@ -101,6 +112,12 @@ export default function LoginScreen() {
           )}
         />
 
+        {!apiUrl ? (
+          <Text style={{ color: palette.warning, fontSize: 12, marginBottom: 10 }}>
+            Server URL not configured yet. Tap "Change Server API URL" below to set your HTTPS or LAN endpoint.
+          </Text>
+        ) : null}
+
         {serverError ? (
           <Text style={{ color: palette.danger, fontSize: 13, marginBottom: 12 }}>
             {serverError}
@@ -108,8 +125,8 @@ export default function LoginScreen() {
         ) : null}
 
         <BrandButton
-          title={isSubmitting ? 'Deriving Local Keys...' : 'Unlock & Sign In'}
-          loading={isSubmitting}
+          title={busy ? 'Deriving Local Keys...' : 'Unlock & Sign In'}
+          loading={busy}
           onPress={handleSubmit(onSubmit)}
         />
       </BrandCard>

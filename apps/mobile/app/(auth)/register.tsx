@@ -1,10 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, FieldErrors, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { Eye, EyeOff } from 'lucide-react-native';
+import { Eye, EyeOff, Server } from 'lucide-react-native';
 import { ScreenShell } from '../../src/components/ScreenShell';
 import {
   BrandButton,
@@ -16,56 +15,101 @@ import {
 } from '../../src/components/ui';
 import { useAppStore } from '../../src/store/useAppStore';
 import { evaluatePasswordStrength } from '../../src/lib/security/passwordHealth';
+import { validateApiBaseUrl } from '../../src/lib/network/apiUrl';
+import { mobileApi } from '../../src/services/api';
+import { registerFormSchema, RegisterFormValues } from '../../src/lib/validation/registerSchema';
+import { logRegistrationStage } from '../../src/lib/diagnostics/devLogger';
+import {
+  executeCreateAccountSubmit,
+  extractFirstValidationMessage,
+} from '../../src/lib/auth/registerSubmit';
 
-const registerFormSchema = z
-  .object({
-    name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
-    email: z.string().trim().email('Enter a valid email address'),
-    masterPassword: z
-      .string()
-      .min(12, 'Master Password must be at least 12 characters')
-      .max(128),
-    confirmPassword: z.string().min(1, 'Please confirm your Master Password'),
-  })
-  .refine((data) => data.masterPassword === data.confirmPassword, {
-    message: 'Master Passwords do not match',
-    path: ['confirmPassword'],
-  });
-
-type RegisterForm = z.infer<typeof registerFormSchema>;
+type RegisterForm = RegisterFormValues;
 
 export default function RegisterScreen() {
   const palette = useThemePalette();
   const router = useRouter();
   const register = useAppStore((s) => s.register);
+  const apiUrl = useAppStore((s) => s.settings.apiUrl);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const submittingRef = useRef(false);
+
   const [showPw, setShowPw] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progressText, setProgressText] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [successNotice, setSuccessNotice] = useState<string | null>(null);
+
+  const [showServerConfig, setShowServerConfig] = useState(!apiUrl);
+  const [serverDraft, setServerDraft] = useState(apiUrl);
+  const [serverCheckStatus, setServerCheckStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [testingServer, setTestingServer] = useState(false);
+
+  useEffect(() => {
+    setServerDraft(apiUrl);
+    if (!apiUrl) {
+      setShowServerConfig(true);
+    }
+  }, [apiUrl]);
 
   const {
     control,
     handleSubmit,
     watch,
-    formState: { errors, isSubmitting },
+    formState: { errors },
   } = useForm<RegisterForm>({
     resolver: zodResolver(registerFormSchema),
+    mode: 'onSubmit',
+    reValidateMode: 'onChange',
     defaultValues: { name: '', email: '', masterPassword: '', confirmPassword: '' },
   });
 
   const mpVal = watch('masterPassword');
   const strength = evaluatePasswordStrength(mpVal || '');
 
-  const onSubmit = async (values: RegisterForm) => {
+  const handleSaveAndTestServer = async () => {
+    setServerCheckStatus(null);
     setServerError(null);
+    setTestingServer(true);
     try {
-      await register({
-        name: values.name,
-        email: values.email,
-        masterPassword: values.masterPassword,
+      const normalized = validateApiBaseUrl(serverDraft);
+      await updateSettings({ apiUrl: normalized });
+      setServerDraft(normalized);
+      await mobileApi.checkHealth(normalized);
+      setServerCheckStatus({
+        ok: true,
+        message: `Connected to ${normalized}`,
       });
-      router.replace('/(tabs)/dashboard');
     } catch (err) {
-      setServerError(err instanceof Error ? err.message : 'Registration failed');
+      setServerCheckStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to reach Vaultify server',
+      });
+    } finally {
+      setTestingServer(false);
     }
+  };
+
+  const onInvalid = (fieldErrors: FieldErrors<RegisterForm>) => {
+    setServerError(extractFirstValidationMessage(fieldErrors));
+  };
+
+  const onSubmit = async (values: RegisterForm) => {
+    await executeCreateAccountSubmit(values, {
+      submittingRef,
+      isBusy: () => busy,
+      setBusy,
+      setServerError,
+      setSuccessNotice,
+      setProgressText,
+      setShowServerConfig,
+      registerAccount: register,
+      isUnlocked: () => useAppStore.getState().status === 'unlocked',
+      onNavigateDashboard: () => router.replace('/(tabs)/dashboard'),
+    });
   };
 
   return (
@@ -75,15 +119,78 @@ export default function RegisterScreen() {
         subtitle="Master Password creates local keys; we cannot recover a forgotten password"
       />
 
+      <BrandCard style={{ marginBottom: 14 }}>
+        <Pressable
+          onPress={() => setShowServerConfig((v) => !v)}
+          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+            <Server size={16} color={apiUrl ? palette.primary : palette.warning} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: palette.textMuted, fontSize: 11, fontWeight: '700' }}>
+                Vaultify Backend Server
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: apiUrl ? palette.text : palette.warning,
+                  fontSize: 12,
+                  fontWeight: '700',
+                }}
+              >
+                {apiUrl || 'Not configured — tap to set Server URL'}
+              </Text>
+            </View>
+          </View>
+          <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '700' }}>
+            {showServerConfig ? 'Hide' : 'Configure'}
+          </Text>
+        </Pressable>
+
+        {showServerConfig ? (
+          <View style={{ marginTop: 12 }}>
+            <BrandInput
+              label="Backend API URL (HTTPS or PC LAN IP)"
+              value={serverDraft}
+              onChangeText={(v) => {
+                setServerDraft(v);
+                setServerCheckStatus(null);
+              }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="https://api.example.com/api"
+            />
+            <BrandButton
+              title={testingServer ? 'Testing Connection...' : 'Save & Test Connection'}
+              variant="secondary"
+              loading={testingServer}
+              onPress={handleSaveAndTestServer}
+            />
+            {serverCheckStatus ? (
+              <Text
+                style={{
+                  color: serverCheckStatus.ok ? palette.primary : palette.danger,
+                  fontSize: 12,
+                  marginTop: 8,
+                }}
+              >
+                {serverCheckStatus.message}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </BrandCard>
+
       <BrandCard>
         <Controller
           control={control}
           name="name"
           render={({ field: { onChange, value } }) => (
             <BrandInput
-              label="Full Name"
+              label="Full Name *"
               value={value}
               onChangeText={onChange}
+              editable={!busy}
               placeholder="Alex Mercer"
               error={errors.name?.message}
             />
@@ -98,6 +205,7 @@ export default function RegisterScreen() {
               label="Email Address"
               value={value}
               onChangeText={onChange}
+              editable={!busy}
               autoCapitalize="none"
               keyboardType="email-address"
               placeholder="alex@example.com"
@@ -114,6 +222,7 @@ export default function RegisterScreen() {
               label="Master Password (min 12 chars)"
               value={value}
               onChangeText={onChange}
+              editable={!busy}
               secureTextEntry={!showPw}
               autoCapitalize="none"
               placeholder="Strong memorable passphrase"
@@ -141,6 +250,7 @@ export default function RegisterScreen() {
               label="Confirm Master Password"
               value={value}
               onChangeText={onChange}
+              editable={!busy}
               secureTextEntry={!showPw}
               autoCapitalize="none"
               placeholder="Repeat Master Password"
@@ -149,21 +259,53 @@ export default function RegisterScreen() {
           )}
         />
 
+        {progressText ? (
+          <Text style={{ color: palette.textMuted, fontSize: 12, marginBottom: 10 }}>
+            {progressText}
+          </Text>
+        ) : null}
+
         {serverError ? (
-          <Text style={{ color: palette.danger, fontSize: 13, marginBottom: 12 }}>
-            {serverError}
+          <View
+            accessibilityRole="alert"
+            style={{
+              backgroundColor: palette.dangerSoft,
+              borderColor: palette.danger,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              marginBottom: 12,
+            }}
+          >
+            <Text style={{ color: palette.danger, fontSize: 13, fontWeight: '700' }}>
+              {serverError}
+            </Text>
+          </View>
+        ) : null}
+
+        {successNotice ? (
+          <Text style={{ color: palette.primary, fontSize: 13, fontWeight: '700', marginBottom: 12 }}>
+            {successNotice}
           </Text>
         ) : null}
 
         <BrandButton
-          title={isSubmitting ? 'Generating Keys & Vault...' : 'Create Zero-Knowledge Vault'}
-          loading={isSubmitting}
-          onPress={handleSubmit(onSubmit)}
+          title={busy ? 'Creating Account...' : 'Create Account'}
+          loading={busy}
+          disabled={busy}
+          onPress={() => {
+            logRegistrationStage('ui.create_account.button_tap', {
+              hasServerUrl: Boolean(apiUrl),
+              busy,
+            });
+            handleSubmit(onSubmit, onInvalid)();
+          }}
         />
       </BrandCard>
 
       <View style={{ marginTop: 18, alignItems: 'center' }}>
-        <Pressable onPress={() => router.replace('/(auth)/login')}>
+        <Pressable onPress={() => !busy && router.replace('/(auth)/login')}>
           <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 14 }}>
             Already have a Vaultify account? Sign In
           </Text>

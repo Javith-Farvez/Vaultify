@@ -1,25 +1,64 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, LogOut, ShieldAlert } from 'lucide-react-native';
+import { ArrowLeft, LogOut, Server, ShieldAlert } from 'lucide-react-native';
 import { ScreenShell } from '../../src/components/ScreenShell';
 import { BrandButton, BrandCard, BrandInput, useThemePalette } from '../../src/components/ui';
 import { useAppStore } from '../../src/store/useAppStore';
+import { validateApiBaseUrl } from '../../src/lib/network/apiUrl';
+import { mobileApi } from '../../src/services/api';
 
 export default function AccountInfoScreen() {
   const palette = useThemePalette();
   const router = useRouter();
   const user = useAppStore((s) => s.user);
   const vaultVersion = useAppStore((s) => s.vaultVersion);
+  const apiUrl = useAppStore((s) => s.settings.apiUrl);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const syncVault = useAppStore((s) => s.syncVault);
   const changeMasterPassword = useAppStore((s) => s.changeMasterPassword);
   const logout = useAppStore((s) => s.logout);
 
+  const [serverDraft, setServerDraft] = useState(apiUrl);
+  const [serverBusy, setServerBusy] = useState(false);
+  const [serverNotice, setServerNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setServerDraft(apiUrl);
+  }, [apiUrl]);
+
+  const handleSaveAndTestServer = async () => {
+    setServerNotice(null);
+    setServerBusy(true);
+    try {
+      const normalized = validateApiBaseUrl(serverDraft);
+      await updateSettings({ apiUrl: normalized });
+      setServerDraft(normalized);
+      const health: any = await mobileApi.checkHealth(normalized);
+      if (health?.database === 'unavailable') {
+        setServerNotice({
+          ok: false,
+          text: `Connected to API (${normalized}), but PostgreSQL database is offline.`,
+        });
+      } else {
+        setServerNotice({ ok: true, text: `Connected to ${normalized} (database ready)` });
+        await syncVault().catch(() => { });
+      }
+    } catch (err) {
+      setServerNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to reach Vaultify server',
+      });
+    } finally {
+      setServerBusy(false);
+    }
+  };
 
   const handleChangeMasterPassword = async () => {
     setMsg(null);
@@ -78,6 +117,43 @@ export default function AccountInfoScreen() {
         <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '700', marginTop: 8 }}>
           2FA: {user?.twoFactorEnabled ? 'Enabled' : 'Not Configured'} • Vault Version v{vaultVersion}
         </Text>
+      </BrandCard>
+
+      <BrandCard style={{ marginBottom: 16 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+          <Server size={18} color={palette.primary} />
+          <Text style={{ color: palette.text, fontWeight: '800', fontSize: 15 }}>
+            Backend Server Endpoint
+          </Text>
+        </View>
+        <BrandInput
+          label="Vaultify API Base URL"
+          value={serverDraft}
+          onChangeText={(v) => {
+            setServerDraft(v);
+            setServerNotice(null);
+          }}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder="https://api.example.com/api"
+        />
+        {serverNotice ? (
+          <Text
+            style={{
+              color: serverNotice.ok ? palette.primary : palette.danger,
+              fontSize: 12,
+              marginBottom: 10,
+            }}
+          >
+            {serverNotice.text}
+          </Text>
+        ) : null}
+        <BrandButton
+          title={serverBusy ? 'Testing Server & DB...' : 'Save & Test Connection'}
+          variant="secondary"
+          loading={serverBusy}
+          onPress={handleSaveAndTestServer}
+        />
       </BrandCard>
 
       <BrandCard style={{ marginBottom: 16 }}>

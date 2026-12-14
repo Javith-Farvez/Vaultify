@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -6,6 +6,8 @@ import { Fingerprint, KeyRound, Lock, ShieldCheck } from 'lucide-react-native';
 import { ScreenShell } from '../src/components/ScreenShell';
 import { BrandButton, BrandCard, BrandInput, useThemePalette } from '../src/components/ui';
 import { useAppStore } from '../src/store/useAppStore';
+import { validateApiBaseUrl } from '../src/lib/network/apiUrl';
+import { mobileApi } from '../src/services/api';
 
 export default function WelcomeScreen() {
   const palette = useThemePalette();
@@ -13,11 +15,45 @@ export default function WelcomeScreen() {
   const apiUrl = useAppStore((s) => s.settings.apiUrl);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const [serverUrl, setServerUrl] = useState(apiUrl);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+
+  useEffect(() => {
+    setServerUrl(apiUrl);
+  }, [apiUrl]);
 
   const handleSaveServer = async () => {
-    await updateSettings({ apiUrl: serverUrl.trim() });
-    setSavedNotice('API endpoint updated');
+    setSavedNotice(null);
+    try {
+      const normalized = validateApiBaseUrl(serverUrl);
+      await updateSettings({ apiUrl: normalized });
+      setServerUrl(normalized);
+      setSavedNotice({ ok: true, text: `Saved API endpoint: ${normalized}` });
+    } catch (err) {
+      setSavedNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Invalid Vaultify server URL',
+      });
+    }
+  };
+
+  const handleTestServer = async () => {
+    setSavedNotice(null);
+    setTesting(true);
+    try {
+      const normalized = validateApiBaseUrl(serverUrl);
+      await updateSettings({ apiUrl: normalized });
+      setServerUrl(normalized);
+      await mobileApi.checkHealth(normalized);
+      setSavedNotice({ ok: true, text: `Connected successfully to ${normalized}` });
+    } catch (err) {
+      setSavedNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to reach Vaultify server',
+      });
+    } finally {
+      setTesting(false);
+    }
   };
 
   return (
@@ -67,11 +103,26 @@ export default function WelcomeScreen() {
           }}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholder="https://your-vaultify-api.example/api"
+          placeholder="https://api.example.com/api"
         />
         <BrandButton title="Save API Endpoint" variant="secondary" onPress={handleSaveServer} />
+        <View style={{ height: 8 }} />
+        <BrandButton
+          title={testing ? 'Checking Server...' : 'Test Connection'}
+          variant="ghost"
+          loading={testing}
+          onPress={handleTestServer}
+        />
         {savedNotice ? (
-          <Text style={{ color: palette.primary, fontSize: 12, marginTop: 8 }}>{savedNotice}</Text>
+          <Text
+            style={{
+              color: savedNotice.ok ? palette.primary : palette.danger,
+              fontSize: 12,
+              marginTop: 8,
+            }}
+          >
+            {savedNotice.text}
+          </Text>
         ) : null}
       </BrandCard>
 
