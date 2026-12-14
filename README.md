@@ -29,11 +29,13 @@ Vaultify is an end-to-end **Zero-Knowledge Password Manager** built around clien
 12. [Browser Extension Installation](#12-browser-extension-installation)
 13. [Android Application Setup](#13-android-application-setup)
 14. [Testing Instructions](#14-testing-instructions)
-15. [Security Architecture](#15-security-architecture)
-16. [Threat Model](#16-threat-model)
-17. [Known Limitations](#17-known-limitations)
-18. [Deployment Information](#18-deployment-information)
-19. [License](#19-license)
+15. [API Documentation](#15-api-documentation)
+16. [Security Architecture](#16-security-architecture)
+17. [Threat Model](#17-threat-model)
+18. [Known Limitations](#18-known-limitations)
+19. [Deployment Information](#19-deployment-information)
+20. [Troubleshooting](#20-troubleshooting)
+21. [License](#21-license)
 
 ---
 
@@ -278,7 +280,20 @@ npx playwright test
 
 ---
 
-## 15. Security Architecture
+## 15. API Documentation
+
+Complete endpoint contracts, headers, schemas, and error formats are documented in [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md). Core route groups under `/api`:
+
+- `/api/health` — Database-aware readiness (`200` connected, `503` unavailable; exempt from rate limiting & HTTPS redirect).
+- `/api/auth/*` — Challenge-response login (`register`, `challenge`, `login`, `logout`, `refresh`, `change-password`).
+- `/api/vault` — Ciphertext blob retrieval and atomic OCC updates (`PUT` with `expectedVersion`, returning `409` on version mismatch).
+- `/api/2fa/*` — TOTP enrollment QR, enable/disable, challenge verification, and recovery codes.
+- `/api/user/*` & `/api/security/*` — Profile metadata, active session inspection/revocation, and security audit logs.
+- `/api/shares/*`, `/api/emergency/*`, `/api/attachments/*` — Zero-knowledge credential sharing, emergency access grants, and encrypted binary attachments.
+
+---
+
+## 16. Security Architecture
 
 - **Web & Extension:** `extractable: false` AES-256-GCM keys held exclusively in memory, CSP `script-src 'self'`, strict `HttpOnly` cookies (Web) or ephemeral `chrome.storage.session` metadata (Extension), top-frame-only (`frameId: 0`) script injection, and strict exact-origin matching.
 - **Mobile:** PBKDF2 (`600k`) + AES-256-GCM via audited `@noble` libraries; OS hardware-gated biometric key wrapping (`BIO_WRAP_SECRET` with `requireAuthentication: true`) bound via `userId` AAD; `expo-screen-capture` (`FLAG_SECURE`); background/idle lock with byte array scrubbing (`scrubBytes`).
@@ -288,13 +303,13 @@ Audit history & security details: [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.m
 
 ---
 
-## 16. Threat Model
+## 17. Threat Model
 
 STRIDE trust boundaries, database compromise resistance, phishing/iframe autofill defenses, and out-of-scope host/endpoint malware assumptions are documented in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 ---
 
-## 17. Known Limitations
+## 18. Known Limitations
 
 - **Zero-Knowledge Recovery:** Forgotten Master Passwords **cannot** be recovered by administrators; 2FA recovery codes only replace a lost authenticator app.
 - **Authentication Protocol:** Uses custom domain-separated challenge-response rather than OPAQUE/SRP-6a (`aPAKE`).
@@ -306,12 +321,21 @@ STRIDE trust boundaries, database compromise resistance, phishing/iframe autofil
 
 ---
 
-## 18. Deployment Information
+## 19. Deployment Information
 
 Vaultify includes blueprints and configuration templates for **Vercel** (Web Frontend), **Render** (Backend API + PostgreSQL), **Neon/Supabase** (PostgreSQL), and Docker Compose. Complete deployment instructions are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [frontend/vercel.json](frontend/vercel.json), and [render.yaml](render.yaml). No public production deployment URL is hosted in this repository.
 
 ---
 
-## 19. License
+## 20. Troubleshooting
+
+- **`relation "users" does not exist` or `P3005` during fresh PostgreSQL deploy:** Run `node backend/prisma/ensure-base-schema.mjs` before `npx prisma migrate deploy` (configured automatically in `render.yaml` and `backend/Dockerfile`). Existing populated databases skip bootstrap safely.
+- **`EPERM: operation not permitted, unlink ... icudt78.dll` during `npm ci` on Windows:** Stop the local embedded PostgreSQL daemon cleanly (`pg_ctl -D .pgdata stop -m fast`) before running `npm ci`.
+- **Android Gradle Maven Central download timeouts:** Pass the provided repository override `--init-script ../scripts/gradle-repo1-init.gradle` inside `apps/mobile/android`.
+- **Android release APK rejects local `http://` LAN backend:** Release builds enforce `cleartextTrafficPermitted="false"` and reject non-`https://` defaults (`apiUrl.ts`). Use `app-debug.apk` for local Wi-Fi HTTP testing or deploy an `https://` backend for release builds.
+
+---
+
+## 21. License
 
 Released under the [MIT License](LICENSE).
