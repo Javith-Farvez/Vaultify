@@ -4,6 +4,21 @@ import { sendError } from '../utils/responses.js';
 import { env } from '../config/environment.js';
 import { logger } from '../utils/logger.js';
 
+const isDatabaseUnavailableError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  const anyErr = err as { name?: string; code?: string; message?: string };
+  if (anyErr.name === 'PrismaClientInitializationError') return true;
+  if (anyErr.code === 'P1001' || anyErr.code === 'P1002' || anyErr.code === 'P1008' || anyErr.code === 'P1017') {
+    return true;
+  }
+  const msg = String(anyErr.message || '').toLowerCase();
+  return (
+    msg.includes("can't reach database server") ||
+    msg.includes('connection refused') ||
+    msg.includes('econnrefused')
+  );
+};
+
 /**
  * Central Error Handling Middleware
  * Guarantees zero internal stack trace leakage in non-development modes
@@ -19,6 +34,22 @@ export const centralErrorMiddleware = (
   // Operational errors (trusted known domain exceptions)
   if (err instanceof AppError && err.isOperational) {
     sendError(res, err.code, err.message, err.statusCode, err.details);
+    return;
+  }
+
+  // Prisma / PostgreSQL unavailability (never expose internal DB host/port like localhost:5432)
+  if (isDatabaseUnavailableError(err)) {
+    logger.error('Database connectivity error during API request', {
+      url: req.originalUrl,
+      method: req.method,
+      code: (err as any)?.code || 'DATABASE_UNAVAILABLE',
+    });
+    sendError(
+      res,
+      'DATABASE_UNAVAILABLE',
+      'Vaultify server database is temporarily unreachable. Start PostgreSQL and retry sync.',
+      503
+    );
     return;
   }
 

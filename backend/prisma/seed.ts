@@ -91,12 +91,9 @@ async function main() {
     },
   });
 
-  logger.info('Database seeded successfully!');
-  logger.info('========================================================');
-  logger.info('Demo Credentials (Development Only):');
-  logger.info(`Email:           ${DEMO_EMAIL}`);
-  logger.info(`Master Password: ${DEMO_MASTER_PASSWORD}`);
-  logger.info('========================================================');
+  logger.info('Development database seeded successfully for demo account.', {
+    email: DEMO_EMAIL,
+  });
 }
 
 main()

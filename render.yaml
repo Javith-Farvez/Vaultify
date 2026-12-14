@@ -3,8 +3,8 @@ services:
     name: vaultify-api
     runtime: node
     rootDir: backend
-    buildCommand: npm install && npx prisma generate && npm run build
-    startCommand: npx prisma migrate deploy && npm start
+    buildCommand: npm ci --include=dev && npx --no-install prisma generate && npm run build
+    startCommand: node prisma/ensure-base-schema.mjs && npx --no-install prisma migrate deploy && npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
@@ -15,8 +15,11 @@ services:
         sync: false
       - key: FRONTEND_URL
         sync: false
+      - key: EXTENSION_ORIGINS
+        sync: false
+      # Use "none" for cross-domain HTTPS (e.g. Vercel frontend + Render API); Secure is enforced automatically in production.
       - key: COOKIE_SAME_SITE
-        value: lax
+        value: none
       - key: SESSION_SECRET
         generateValue: true
       - key: AUTH_PROTOCOL_SECRET

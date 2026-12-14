@@ -11,9 +11,26 @@ import { MAX_VAULT_PAYLOAD_BYTES } from '../validators/vault.validator.js';
 import { TotpService } from './totp.service.js';
 import { logger } from '../utils/logger.js';
 
+const CHALLENGE_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
+let lastChallengeCleanupAt = 0;
+
 export class AuthService {
   /**
+   * Purges only expired authentication challenges so stale rows do not accumulate.
+   */
+  public static async cleanupExpiredChallenges(now: Date = new Date()): Promise<number> {
+    const result = await prisma.authChallenge.deleteMany({
+      where: {
+        expiresAt: { lt: now },
+      },
+    });
+    return result.count;
+  }
+
+  /**
    * Encrypts the client's auth proof verifier at rest using the server's AUTH_PROTOCOL_SECRET.
+   * Note: Legacy format `iv:tag:ciphertext` uses raw SHA-256(AUTH_PROTOCOL_SECRET); any future
+   * rotation to HKDF should introduce a versioned prefix (e.g. `v2:`) and dual-read migration.
    */
   private static encryptVerifier(verifier: string): string {
     const iv = crypto.randomBytes(12);
@@ -60,48 +77,59 @@ export class AuthService {
 
     const encryptedVerifier = this.encryptVerifier(input.authVerifier);
 
-    const user = await prisma.user.create({
-      data: {
-        name: input.name,
-        email: input.email,
-        authSalt: input.authSalt,
-        authVerifier: encryptedVerifier,
-        twoFactorEnabled: false,
-      },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        twoFactorEnabled: true,
-        createdAt: true,
-      },
-    });
+    try {
+      const user = await prisma.$transaction(async (tx) => {
+        const createdUser = await tx.user.create({
+          data: {
+            name: input.name,
+            email: input.email,
+            authSalt: input.authSalt,
+            authVerifier: encryptedVerifier,
+            twoFactorEnabled: false,
+          },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            twoFactorEnabled: true,
+            createdAt: true,
+          },
+        });
 
-    // Automatically create empty vault structure
-    await prisma.vault.create({
-      data: {
-        userId: user.id,
-        version: 1,
-        encryptedBlob: JSON.stringify({
-          version: 1,
-          algorithm: 'AES-256-GCM',
-          initialized: true,
-          empty: true,
-          updatedAt: new Date().toISOString(),
-        }),
-      },
-    });
+        // Automatically create empty vault structure atomically with the user
+        await tx.vault.create({
+          data: {
+            userId: createdUser.id,
+            version: 1,
+            encryptedBlob: JSON.stringify({
+              version: 1,
+              algorithm: 'AES-256-GCM',
+              initialized: true,
+              empty: true,
+              updatedAt: new Date().toISOString(),
+            }),
+          },
+        });
 
-    await prisma.securityEvent.create({
-      data: {
-        userId: user.id,
-        eventType: 'USER_REGISTERED',
-        metadata: JSON.stringify({ email: user.email }),
-      },
-    });
+        await tx.securityEvent.create({
+          data: {
+            userId: createdUser.id,
+            eventType: 'USER_REGISTERED',
+            metadata: JSON.stringify({ email: createdUser.email }),
+          },
+        });
 
-    logger.security('User registered successfully', { userId: user.id });
-    return user;
+        return createdUser;
+      });
+
+      logger.security('User registered successfully', { userId: user.id });
+      return user;
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new ConflictError('An account with this email address already exists');
+      }
+      throw err;
+    }
   }
 
   /**
@@ -114,6 +142,12 @@ export class AuthService {
     });
 
     if (!user) {
+      if (env.NODE_ENV === 'development') {
+        logger.info('[Auth:Challenge] No matching user row; issuing synthetic anti-enumeration challenge', {
+          accountFound: false,
+          authSaltByteLength: 32,
+        });
+      }
       // Generate deterministic synthetic salt (prevents 2-request existence oracle) and synthetic challenge
       const syntheticSalt = crypto
         .createHmac('sha256', env.AUTH_PROTOCOL_SECRET)
@@ -126,6 +160,15 @@ export class AuthService {
         authSalt: syntheticSalt,
         twoFactorRequired: false,
       };
+    }
+
+    if (env.NODE_ENV === 'development') {
+      logger.info('[Auth:Challenge] Matched user account; issuing single-use challenge', {
+        userId: user.id,
+        accountFound: true,
+        twoFactorRequired: user.twoFactorEnabled,
+        authSaltCharLength: user.authSalt.length,
+      });
     }
 
     // Invalidate any existing unused challenges for this user
@@ -144,6 +187,12 @@ export class AuthService {
       },
     });
 
+    const nowMs = Date.now();
+    if (env.NODE_ENV !== 'test' && nowMs - lastChallengeCleanupAt > CHALLENGE_CLEANUP_INTERVAL_MS) {
+      lastChallengeCleanupAt = nowMs;
+      void this.cleanupExpiredChallenges(new Date(nowMs)).catch(() => {});
+    }
+
     return {
       challenge,
       authSalt: user.authSalt,
@@ -161,6 +210,12 @@ export class AuthService {
     });
 
     if (!user) {
+      if (env.NODE_ENV === 'development') {
+        logger.warn('[Auth:Login] Rejected login: no user account matches email in database', {
+          accountFound: false,
+          reason: 'USER_NOT_FOUND',
+        });
+      }
       throw new UnauthorizedError('Invalid authentication credentials');
     }
 
@@ -190,6 +245,15 @@ export class AuthService {
           metadata: JSON.stringify({ email: input.email }),
         },
       });
+      if (env.NODE_ENV === 'development') {
+        logger.warn('[Auth:Login] Rejected login: challenge expired, replayed, or missing', {
+          userId: user.id,
+          accountFound: true,
+          reason: 'CHALLENGE_INVALID',
+          hasChallengeRecord: Boolean(activeChallenge),
+          claimedCount: claimed.count,
+        });
+      }
       throw new UnauthorizedError('Authentication challenge expired or invalid');
     }
 
@@ -198,6 +262,13 @@ export class AuthService {
     try {
       rawVerifier = this.decryptVerifier(user.authVerifier);
     } catch {
+      if (env.NODE_ENV === 'development') {
+        logger.warn('[Auth:Login] Rejected login: stored auth_verifier decryption failed', {
+          userId: user.id,
+          accountFound: true,
+          reason: 'VERIFIER_DECRYPT_FAILED',
+        });
+      }
       throw new UnauthorizedError('Invalid authentication credentials');
     }
 
@@ -222,7 +293,13 @@ export class AuthService {
           metadata: JSON.stringify({ email: input.email }),
         },
       });
-      logger.security('Authentication failure: response verification failed', { userId: user.id });
+      logger.security('Authentication failure: response verification failed', {
+        userId: user.id,
+        accountFound: true,
+        reason: 'RESPONSE_MISMATCH',
+        clientResponseLength: clientResponseBuf.length,
+        expectedResponseLength: expectedResponseBuf.length,
+      });
       throw new UnauthorizedError('Invalid authentication credentials');
     }
 
@@ -404,6 +481,14 @@ export class AuthService {
       : { count: 0 };
 
     if (!challengeRecord || claimed.count !== 1) {
+      if (env.NODE_ENV === 'development') {
+        logger.warn('[Auth:ChangePassword] Rejected password rotation: challenge expired, replayed, or missing', {
+          userId: user.id,
+          reason: 'CHALLENGE_INVALID',
+          hasChallengeRecord: Boolean(challengeRecord),
+          claimedCount: claimed.count,
+        });
+      }
       throw new UnauthorizedError('Authentication challenge expired or invalid');
     }
 

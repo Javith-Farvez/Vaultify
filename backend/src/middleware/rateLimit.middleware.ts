@@ -8,6 +8,8 @@ import { sendError } from '../utils/responses.js';
 export const apiRateLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.NODE_ENV === 'test' ? 1000 : env.RATE_LIMIT_MAX,
+  // Exempt load-balancer / Render health probes from global API IP throttling
+  skip: (req) => req.path === '/health' || req.originalUrl === '/api/health',
   standardHeaders: true,
   legacyHeaders: false,
   handler: (_req, res) => {

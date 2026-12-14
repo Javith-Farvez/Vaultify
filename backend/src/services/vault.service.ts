@@ -35,25 +35,11 @@ export class VaultService {
   }
 
   /**
-   * Updates the user's encrypted vault with strict optimistic concurrency control (OCC).
-   * Verifies maximum payload size and increments version monotonically.
+   * Updates the user's encrypted vault with strict atomic optimistic concurrency control (OCC).
+   * Enforces expectedVersion in the database update WHERE clause inside a transaction so
+   * concurrent requests with the same expectedVersion cannot overwrite one another.
    */
   public static async updateVault(userId: string, input: UpdateVaultInput) {
-    const existingVault = await prisma.vault.findUnique({
-      where: { userId },
-    });
-
-    if (!existingVault) {
-      throw new NotFoundError('Vault does not exist. Initialize it first.');
-    }
-
-    // Optimistic Concurrency Control Check
-    if (existingVault.version !== input.expectedVersion) {
-      throw new ConflictError(
-        `Vault version conflict: server has version ${existingVault.version}, while request specified version ${input.expectedVersion}. Please sync latest vault before saving.`
-      );
-    }
-
     const serializedPayload = JSON.stringify(input.encryptedPayload);
     const payloadByteSize = Buffer.byteLength(serializedPayload, 'utf8');
 
@@ -63,25 +49,58 @@ export class VaultService {
       );
     }
 
-    const updatedVault = await prisma.vault.update({
-      where: { userId },
-      data: {
-        encryptedBlob: serializedPayload,
-        version: {
-          increment: 1,
+    const updatedVault = await prisma.$transaction(async (tx) => {
+      const updateResult = await tx.vault.updateMany({
+        where: {
+          userId,
+          version: input.expectedVersion,
         },
-      },
-    });
+        data: {
+          encryptedBlob: serializedPayload,
+          version: {
+            increment: 1,
+          },
+        },
+      });
 
-    await prisma.securityEvent.create({
-      data: {
-        userId,
-        eventType: 'VAULT_UPDATED',
-        metadata: JSON.stringify({
-          newVersion: updatedVault.version,
-          byteSize: payloadByteSize,
-        }),
-      },
+      if (updateResult.count !== 1) {
+        const currentVault = await tx.vault.findUnique({
+          where: { userId },
+          select: { version: true },
+        });
+        if (!currentVault) {
+          throw new NotFoundError('Vault does not exist. Initialize it first.');
+        }
+        throw new ConflictError(
+          `Vault version conflict: server has version ${currentVault.version}, while request specified version ${input.expectedVersion}. Please sync latest vault before saving.`
+        );
+      }
+
+      const freshVault = await tx.vault.findUnique({
+        where: { userId },
+        select: {
+          id: true,
+          version: true,
+          updatedAt: true,
+        },
+      });
+
+      if (!freshVault) {
+        throw new NotFoundError('Vault does not exist. Initialize it first.');
+      }
+
+      await tx.securityEvent.create({
+        data: {
+          userId,
+          eventType: 'VAULT_UPDATED',
+          metadata: JSON.stringify({
+            newVersion: freshVault.version,
+            byteSize: payloadByteSize,
+          }),
+        },
+      });
+
+      return freshVault;
     });
 
     logger.info('Encrypted vault updated successfully', {

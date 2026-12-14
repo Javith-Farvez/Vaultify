@@ -294,7 +294,9 @@ export class TotpService {
     return {
       secret,
       otpAuthUrl,
+      otpauthUrl: otpAuthUrl,
       qrCodeDataUrl,
+      qrDataUrl: qrCodeDataUrl,
       recoveryCodes,
     };
   }
@@ -326,7 +328,11 @@ export class TotpService {
     });
 
     logger.security('Two-factor authentication enabled', { userId });
-    return { success: true, message: 'Two-Factor Authentication is now active' };
+    return {
+      success: true,
+      enabled: true,
+      message: 'Two-Factor Authentication is now active',
+    };
   }
 
   /**
@@ -363,7 +369,11 @@ export class TotpService {
     });
 
     logger.security('Two-factor authentication disabled', { userId });
-    return { success: true, message: 'Two-Factor Authentication has been disabled' };
+    return {
+      success: true,
+      enabled: false,
+      message: 'Two-Factor Authentication has been disabled',
+    };
   }
 
   /**

@@ -13,6 +13,11 @@ const REDACTED_KEYS = [
   'secret',
   'totp',
   'authverifier',
+  'authsalt',
+  'clientresponse',
+  'derivedkey',
+  'mek',
+  'challenge',
   'cookie',
   'authorization',
 ];

@@ -30,6 +30,9 @@ describe('Vaultify Phase 3 Backend Test Suite (All 20 Scenarios)', () => {
   let userBId: string;
 
   beforeAll(async () => {
+    if (process.env.NODE_ENV !== 'test' || !process.env.DATABASE_URL?.includes('test')) {
+      throw new Error('Refusing to wipe non-test database in backend.test.ts');
+    }
     // Clean test database before test suite
     await prisma.securityEvent.deleteMany({});
     await prisma.session.deleteMany({});
@@ -39,11 +42,13 @@ describe('Vaultify Phase 3 Backend Test Suite (All 20 Scenarios)', () => {
   });
 
   afterAll(async () => {
-    await prisma.securityEvent.deleteMany({});
-    await prisma.session.deleteMany({});
-    await prisma.authChallenge.deleteMany({});
-    await prisma.vault.deleteMany({});
-    await prisma.user.deleteMany({});
+    if (process.env.NODE_ENV === 'test' && process.env.DATABASE_URL?.includes('test')) {
+      await prisma.securityEvent.deleteMany({});
+      await prisma.session.deleteMany({});
+      await prisma.authChallenge.deleteMany({});
+      await prisma.vault.deleteMany({});
+      await prisma.user.deleteMany({});
+    }
     await prisma.$disconnect();
   });
 

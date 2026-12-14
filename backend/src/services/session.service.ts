@@ -3,8 +3,22 @@ import prisma from '../config/database.js';
 
 export const SESSION_COOKIE_NAME = 'vaultify_session';
 export const SESSION_DURATION_DAYS = 7;
+const SESSION_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
+let lastSessionCleanupAt = 0;
 
 export class SessionService {
+  /**
+   * Purges only already-expired sessions without disrupting active user sessions.
+   */
+  public static async cleanupExpiredSessions(now: Date = new Date()): Promise<number> {
+    const result = await prisma.session.deleteMany({
+      where: {
+        expiresAt: { lt: now },
+      },
+    });
+    return result.count;
+  }
+
   /**
    * Generates a cryptographically secure 256-bit session token
    * and computes its SHA-256 hash for database storage.
@@ -35,6 +49,12 @@ export class SessionService {
         expiresAt,
       },
     });
+
+    const nowMs = Date.now();
+    if (process.env.NODE_ENV !== 'test' && nowMs - lastSessionCleanupAt > SESSION_CLEANUP_INTERVAL_MS) {
+      lastSessionCleanupAt = nowMs;
+      void this.cleanupExpiredSessions(new Date(nowMs)).catch(() => {});
+    }
 
     return { rawToken, expiresAt, sessionId: session.id };
   }

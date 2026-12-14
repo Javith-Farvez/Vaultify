@@ -1,10 +1,19 @@
 import dotenv from 'dotenv';
+import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 
-// Load environment configuration: prioritize .env.test during test runs
-if (process.env.NODE_ENV === 'test') {
-  dotenv.config({ path: path.resolve(process.cwd(), '.env.test') });
+// Load environment configuration: always prioritize .env.test during test/Vitest runs
+const isTestRuntime =
+  process.env.VITEST === 'true' ||
+  process.env.NODE_ENV === 'test';
+
+if (isTestRuntime) {
+  process.env.NODE_ENV = 'test';
+  const localEnvTest = path.resolve(process.cwd(), '.env.test');
+  const workspaceEnvTest = path.resolve(process.cwd(), 'backend', '.env.test');
+  const testEnvPath = fs.existsSync(localEnvTest) ? localEnvTest : workspaceEnvTest;
+  dotenv.config({ path: testEnvPath, override: true });
 } else {
   dotenv.config();
 }
@@ -18,7 +27,8 @@ const environmentSchema = z.object({
   COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
   
   // High-entropy cryptographic secrets
-  SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),
+  // SESSION_SECRET is optional/reserved (SessionService uses 256-bit CSPRNG opaque tokens + SHA-256)
+  SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters when set').optional(),
   AUTH_PROTOCOL_SECRET: z.string().min(32, 'AUTH_PROTOCOL_SECRET must be at least 32 characters'),
   TOTP_ENCRYPTION_KEY: z.string().min(32, 'TOTP_ENCRYPTION_KEY must be at least 32 characters'),
 
@@ -56,7 +66,7 @@ const validateEnvironment = () => {
       parsed.data.AUTH_PROTOCOL_SECRET,
       parsed.data.TOTP_ENCRYPTION_KEY,
     ]) {
-      if (insecureMarkers.some((m) => secretVal.includes(m))) {
+      if (secretVal && insecureMarkers.some((m) => secretVal.includes(m))) {
         throw new Error('Insecure placeholder secret detected in production environment');
       }
     }
