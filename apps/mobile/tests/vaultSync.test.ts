@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMobileStore } from '../src/store/useAppStore';
 import { MobileApiClient } from '../src/services/api';
+import { getDefaultMobileApiUrl, validateApiBaseUrl } from '../src/lib/network/apiUrl';
 import {
   LocalAuthAdapter,
   MobileSecureStorage,
@@ -59,6 +60,7 @@ function createFakeBackendFetch() {
   const sessions = new Map<string, string>();
   let forceConflict = false;
   let forceOffline = false;
+  let forceDbDown = false;
   let forceExpiredSession = false;
 
   const observedBodies: string[] = [];
@@ -184,6 +186,15 @@ function createFakeBackendFetch() {
     }
 
     if (url.endsWith('/vault') && init?.method === 'PUT') {
+      if (forceDbDown) {
+        return json(503, {
+          success: false,
+          error: {
+            code: 'DATABASE_UNAVAILABLE',
+            message: 'Vaultify server database is temporarily unreachable. Start PostgreSQL and retry sync.',
+          },
+        });
+      }
       if (forceConflict || body.expectedVersion !== authedUser.vaultVersion) {
         return json(409, { message: 'Vault version conflict' });
       }
@@ -238,6 +249,9 @@ function createFakeBackendFetch() {
     },
     setOffline: (v: boolean) => {
       forceOffline = v;
+    },
+    setDbDown: (v: boolean) => {
+      forceDbDown = v;
     },
     setExpiredSession: (v: boolean) => {
       forceExpiredSession = v;
@@ -445,6 +459,97 @@ describe('Mobile App End-to-End Store Workflows (Auth, Vault Sync, Biometrics, P
       'Signed in'
     );
     expect(skipped).toBe(false);
+  });
+
+  it('distinguishes offline vs server/DB errors, serializes concurrent sync queue updates, and validates LAN/production API URLs', async () => {
+    const backend = createFakeBackendFetch();
+    const api = new MobileApiClient(backend.mockFetch);
+    const storage = new MobileSecureStorage(new MemoryStore(), new PassingBiometricAuth());
+    const store = createMobileStore({ api, storage });
+
+    await store.getState().register({
+      name: 'Sync Queue Tester',
+      email: 'sync.queue@example.com',
+      masterPassword: 'Sync-Queue-Password-2026!',
+    });
+
+    // 1. Server / PostgreSQL 503 unavailability is classified as server_error (not falsely marked synced or offline)
+    backend.setDbDown(true);
+    await store.getState().saveItem({
+      id: '55555555-5555-4555-8555-555555555555',
+      type: 'login',
+      title: 'Queued While DB Down',
+      password: 'QueuePassword!2026',
+      createdAt: '2026-12-10T00:00:00Z',
+      updatedAt: '2026-12-10T00:00:00Z',
+    });
+    expect(store.getState().syncState).toBe('server_error');
+    expect(store.getState().syncFailureKind).toBe('server');
+    expect(store.getState().hasUnsyncedChanges).toBe(true);
+    expect(store.getState().syncError).toContain('PostgreSQL');
+
+    // 2. Recover DB and retry sync safely without duplicate entries
+    backend.setDbDown(false);
+    await store.getState().syncVault();
+    expect(store.getState().syncState).toBe('synced');
+    expect(store.getState().syncFailureKind).toBe('none');
+    expect(store.getState().hasUnsyncedChanges).toBe(false);
+
+    // 3. Two rapid concurrent saves serialize cleanly with incrementing OCC versions
+    await Promise.all([
+      store.getState().saveItem({
+        id: '66666666-6666-4666-8666-666666666666',
+        type: 'note',
+        title: 'Concurrent Note 1',
+        notes: 'Note body one',
+        createdAt: '2026-12-10T00:00:00Z',
+        updatedAt: '2026-12-10T00:00:01Z',
+      }),
+      store.getState().saveItem({
+        id: '77777777-7777-4777-8777-777777777777',
+        type: 'note',
+        title: 'Concurrent Note 2',
+        notes: 'Note body two',
+        createdAt: '2026-12-10T00:00:00Z',
+        updatedAt: '2026-12-10T00:00:02Z',
+      }),
+    ]);
+    expect(store.getState().syncState).toBe('synced');
+    expect(store.getState().items).toHaveLength(3);
+
+    // 4. Environment & physical-device API URL rules
+    const prevApiEnv = process.env.EXPO_PUBLIC_API_URL;
+    const prevNodeEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'development';
+      process.env.EXPO_PUBLIC_API_URL = 'http://10.151.149.246:5000/api';
+      expect(getDefaultMobileApiUrl()).toBe('http://10.151.149.246:5000/api');
+      expect(validateApiBaseUrl('http://10.151.149.246:5000', { platformOS: 'android' })).toBe(
+        'http://10.151.149.246:5000/api'
+      );
+      expect(() => validateApiBaseUrl('http://localhost:5000/api', { platformOS: 'android' })).toThrow(
+        /localhost/i
+      );
+
+      // Production accepts explicit HTTPS EXPO_PUBLIC_API_URL and rejects plaintext HTTP/LAN/localhost
+      process.env.NODE_ENV = 'production';
+      process.env.EXPO_PUBLIC_API_URL = 'https://api.vaultify.example/api';
+      expect(getDefaultMobileApiUrl()).toBe('https://api.vaultify.example/api');
+
+      process.env.EXPO_PUBLIC_API_URL = 'http://10.151.149.246:5000/api';
+      expect(getDefaultMobileApiUrl()).toBe('');
+
+      process.env.EXPO_PUBLIC_API_URL = 'http://localhost:5000/api';
+      expect(getDefaultMobileApiUrl()).toBe('');
+
+      // Production without explicit EXPO_PUBLIC_API_URL returns '' (never hardcoded temporary Wi-Fi IP)
+      delete process.env.EXPO_PUBLIC_API_URL;
+      expect(getDefaultMobileApiUrl()).toBe('');
+    } finally {
+      if (prevApiEnv === undefined) delete process.env.EXPO_PUBLIC_API_URL;
+      else process.env.EXPO_PUBLIC_API_URL = prevApiEnv;
+      process.env.NODE_ENV = prevNodeEnv;
+    }
   });
 });
 

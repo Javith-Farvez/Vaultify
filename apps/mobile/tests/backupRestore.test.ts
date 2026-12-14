@@ -1,0 +1,665 @@
+import { describe, expect, it } from 'vitest';
+import crypto from 'node:crypto';
+import {
+  BackupRestoreError,
+  buildBackupFilename,
+  exportMobileEncryptedBackup,
+  inspectAndDecryptMobileBackup,
+  importMobileEncryptedBackup,
+  isSupportedBackupFilename,
+} from '../src/lib/crypto/backup';
+import {
+  readAndroidOrCacheUri,
+  writeSafContentUri,
+} from '../src/lib/backup/backupFileService';
+import {
+  bytesToBase64,
+  deriveEncryptionKeyBytes,
+  encryptVault,
+  generateSalt,
+  sha256Hex,
+} from '../src/lib/crypto/core';
+import {
+  runWithSystemPickerBypass,
+  shouldAutoLockOnAppStateTransition,
+} from '../src/lib/security/autoLockGuard';
+import {
+  commitStagedBackupRestore,
+  formatReadableRestoreError,
+  prepareBackupForRestore,
+  RestoreStage,
+} from '../src/lib/backup/restoreController';
+import {
+  LocalAuthAdapter,
+  MobileSecureStorage,
+  SecureStoreAdapter,
+  VaultFileAdapter,
+} from '../src/lib/storage/secureVaultStorage';
+import { createMobileStore } from '../src/store/useAppStore';
+import { MobileApiClient } from '../src/services/api';
+import { VaultItem } from '../src/types/vault';
+
+class MemorySecureStore implements SecureStoreAdapter {
+  public data = new Map<string, string>();
+  async getItemAsync(key: string) {
+    return this.data.get(key) ?? null;
+  }
+  async setItemAsync(key: string, value: string) {
+    this.data.set(key, value);
+  }
+  async deleteItemAsync(key: string) {
+    this.data.delete(key);
+  }
+}
+
+class MemoryVaultFiles implements VaultFileAdapter {
+  public files = new Map<string, string>();
+  public failNextWrite = false;
+  async readFile(fileName: string) {
+    return this.files.get(fileName) ?? null;
+  }
+  async writeFile(fileName: string, content: string) {
+    if (this.failNextWrite) {
+      this.failNextWrite = false;
+      throw new Error('Disk full / EACCES');
+    }
+    this.files.set(fileName, content);
+  }
+  async deleteFile(fileName: string) {
+    this.files.delete(fileName);
+  }
+}
+
+class StubBiometrics implements LocalAuthAdapter {
+  async hasHardwareAsync() {
+    return false;
+  }
+  async isEnrolledAsync() {
+    return false;
+  }
+  async supportedAuthenticationTypesAsync() {
+    return [];
+  }
+  async authenticateAsync() {
+    return { success: false };
+  }
+}
+
+function createFakeVaultBackend(options?: { failVaultWrites?: boolean }) {
+  const users = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      email: string;
+      authSalt: string;
+      authVerifier: string;
+      vaultVersion: number;
+      encryptedPayload: unknown;
+    }
+  >();
+  const challenges = new Map<string, string>();
+  const sessions = new Map<string, string>();
+  let failWrites = Boolean(options?.failVaultWrites);
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' && init.body ? JSON.parse(init.body) : {};
+    const authHeader = (init?.headers as Record<string, string> | undefined)?.Authorization || '';
+    const token = authHeader.replace(/^Bearer\s+/, '');
+
+    const json = (status: number, payload: unknown) =>
+      new Response(JSON.stringify(payload), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    if (url.endsWith('/auth/register')) {
+      const id = `usr-${users.size + 1}`;
+      users.set(body.email, {
+        id,
+        name: body.name,
+        email: body.email,
+        authSalt: body.authSalt,
+        authVerifier: body.authVerifier,
+        vaultVersion: 1,
+        encryptedPayload: { empty: true },
+      });
+      return json(201, { success: true, data: { id, name: body.name, email: body.email } });
+    }
+
+    if (url.endsWith('/auth/challenge')) {
+      const user = users.get(body.email);
+      if (!user) return json(404, { success: false, error: { message: 'Not found' } });
+      const ch = crypto.randomBytes(32).toString('hex');
+      challenges.set(ch, user.email);
+      return json(200, {
+        success: true,
+        data: {
+          challenge: ch,
+          authSalt: user.authSalt,
+          twoFactorRequired: false,
+          expiresAt: new Date(Date.now() + 60000).toISOString(),
+        },
+      });
+    }
+
+    if (url.endsWith('/auth/login')) {
+      const email = challenges.get(body.challenge);
+      const user = email ? users.get(email) : null;
+      if (!user) return json(401, { success: false, error: { message: 'Invalid challenge' } });
+      const expected = crypto
+        .createHmac('sha256', user.authVerifier)
+        .update(body.challenge)
+        .digest('hex');
+      if (expected !== body.clientResponse) {
+        return json(401, { success: false, error: { message: 'Invalid credentials' } });
+      }
+      const sess = `tok-${crypto.randomBytes(16).toString('hex')}`;
+      sessions.set(sess, user.email);
+      return json(200, {
+        success: true,
+        data: {
+          user: { id: user.id, name: user.name, email: user.email, twoFactorEnabled: false },
+          token: sess,
+        },
+      });
+    }
+
+    const authedEmail = sessions.get(token);
+    const authedUser = authedEmail ? users.get(authedEmail) : null;
+    if (!authedUser) return json(401, { success: false, error: { message: 'Unauthorized' } });
+
+    if (url.endsWith('/vault') && method === 'GET') {
+      return json(200, {
+        success: true,
+        data: {
+          id: 'vault-1',
+          userId: authedUser.id,
+          version: authedUser.vaultVersion,
+          encryptedPayload: authedUser.encryptedPayload,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    }
+
+    if (url.endsWith('/vault') && method === 'PUT') {
+      if (failWrites) {
+        throw new TypeError('Network request failed');
+      }
+      authedUser.vaultVersion += 1;
+      authedUser.encryptedPayload = body.encryptedPayload;
+      return json(200, {
+        success: true,
+        data: {
+          id: 'vault-1',
+          userId: authedUser.id,
+          version: authedUser.vaultVersion,
+          encryptedPayload: authedUser.encryptedPayload,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    }
+
+    return json(200, { success: true, data: {} });
+  }) as typeof fetch;
+
+  return {
+    mockFetch,
+    setFailWrites: (v: boolean) => {
+      failWrites = v;
+    },
+  };
+}
+
+const SAMPLE_ITEMS: VaultItem[] = [
+  {
+    id: '11111111-1111-4111-8111-111111111111',
+    type: 'login',
+    title: 'GitHub Work',
+    url: 'https://github.com',
+    username: 'alex',
+    email: 'alex@example.com',
+    password: 'Login-Secret-Password!99',
+    category: 'Development',
+    favorite: true,
+    tags: ['work'],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-02T00:00:00Z',
+  },
+  {
+    id: '22222222-2222-4222-8222-222222222222',
+    type: 'note',
+    title: 'Recovery Keys',
+    notes: 'TOP_SECRET_RECOVERY_PHRASE_XYZ',
+    category: 'Security',
+    favorite: false,
+    tags: [],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-02T00:00:00Z',
+  },
+  {
+    id: '33333333-3333-4333-8333-333333333333',
+    type: 'identity',
+    title: 'Primary Passport',
+    fullName: 'Alex Mercer',
+    email: 'alex@example.com',
+    phone: '+91-9000000000',
+    category: 'Personal',
+    favorite: false,
+    tags: [],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-02T00:00:00Z',
+  },
+  {
+    id: '44444444-4444-4444-8444-444444444444',
+    type: 'card',
+    title: 'Corporate Visa',
+    cardholderName: 'Alex Mercer',
+    cardNumber: '4111111111114242',
+    cardExpirationMonth: '12',
+    cardExpirationYear: '2029',
+    cardExpiry: '12/2029',
+    cardCvv: '777',
+    cardType: 'Visa',
+    category: 'Finance',
+    favorite: true,
+    tags: [],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-02T00:00:00Z',
+  },
+];
+
+describe('Mobile Encrypted Backup Export & Restore Pipeline', () => {
+  it('exports empty, single-entry, and multi-category vaults with metadata and zero plaintext secrets', async () => {
+    const emptyJson = await exportMobileEncryptedBackup([], 'BackupPass-2026!', 5000);
+    const emptyParsed = JSON.parse(emptyJson);
+    expect(emptyParsed.vaultifyBackup).toBe(true);
+    expect(emptyParsed.formatVersion).toBe(1);
+    expect(emptyParsed.schemaVersion).toBe(1);
+    expect(emptyParsed.appVersion).toBe('1.0.0');
+    expect(emptyParsed.itemCount).toBe(0);
+    expect(emptyParsed.categories).toEqual({ logins: 0, notes: 0, identities: 0, cards: 0 });
+    expect(typeof emptyParsed.exportedAt).toBe('string');
+
+    const oneJson = await exportMobileEncryptedBackup([SAMPLE_ITEMS[0]], 'BackupPass-2026!', 5000);
+    const oneParsed = JSON.parse(oneJson);
+    expect(oneParsed.itemCount).toBe(1);
+    expect(oneJson).not.toContain('Login-Secret-Password!99');
+
+    const multiJson = await exportMobileEncryptedBackup(SAMPLE_ITEMS, 'BackupPass-2026!', 5000);
+    const multiParsed = JSON.parse(multiJson);
+    expect(multiParsed.itemCount).toBe(4);
+    expect(multiParsed.categories).toEqual({ logins: 1, notes: 1, identities: 1, cards: 1 });
+    expect(multiParsed.envelope.algorithm).toBe('AES-256-GCM');
+    expect(multiJson).not.toContain('Login-Secret-Password!99');
+    expect(multiJson).not.toContain('TOP_SECRET_RECOVERY_PHRASE_XYZ');
+    expect(multiJson).not.toContain('4111111111114242');
+    expect(multiJson).not.toContain('BackupPass-2026!');
+
+    const filename = buildBackupFilename(new Date('2026-12-09T10:15:30Z'));
+    expect(filename).toBe('vaultify-backup-20261209-101530.vaultify.json');
+  });
+
+  it('rejects incorrect passphrase, empty backup, corrupted JSON, invalid schema, unsupported version, tampered data, and missing metadata', async () => {
+    const validJson = await exportMobileEncryptedBackup(SAMPLE_ITEMS, 'BackupPass-2026!', 5000);
+    const validObj = JSON.parse(validJson);
+
+    // 1. Correct passphrase succeeds for all 4 categories
+    const ok = await inspectAndDecryptMobileBackup(validJson, 'BackupPass-2026!');
+    expect(ok.itemCount).toBe(4);
+    expect(ok.categories).toEqual({ logins: 1, notes: 1, identities: 1, cards: 1 });
+
+    // 2. Single-entry backup succeeds
+    const singleJson = await exportMobileEncryptedBackup([SAMPLE_ITEMS[0]], 'BackupPass-2026!', 5000);
+    expect((await importMobileEncryptedBackup(singleJson, 'BackupPass-2026!')).length).toBe(1);
+
+    // 3. Incorrect passphrase
+    await expect(inspectAndDecryptMobileBackup(validJson, 'Wrong-Pass-2026!')).rejects.toSatisfy(
+      (e: BackupRestoreError) => e.code === 'INCORRECT_PASSPHRASE'
+    );
+
+    // 4. Empty backup rejected explicitly on restore
+    const emptyJson = await exportMobileEncryptedBackup([], 'BackupPass-2026!', 5000);
+    await expect(inspectAndDecryptMobileBackup(emptyJson, 'BackupPass-2026!')).rejects.toSatisfy(
+      (e: BackupRestoreError) =>
+        e.code === 'EMPTY_BACKUP' && /No records found in backup/i.test(e.message)
+    );
+
+    // 5. Corrupted JSON
+    await expect(inspectAndDecryptMobileBackup('{not-json', 'BackupPass-2026!')).rejects.toSatisfy(
+      (e: BackupRestoreError) => e.code === 'INVALID_BACKUP_FILE'
+    );
+
+    // 6. Invalid schema (not a Vaultify backup)
+    await expect(
+      inspectAndDecryptMobileBackup(JSON.stringify({ hello: 'world' }), 'BackupPass-2026!')
+    ).rejects.toSatisfy((e: BackupRestoreError) => e.code === 'INVALID_BACKUP_FILE');
+
+    // 7. Unsupported backup version
+    await expect(
+      inspectAndDecryptMobileBackup(
+        JSON.stringify({ ...validObj, formatVersion: 99 }),
+        'BackupPass-2026!'
+      )
+    ).rejects.toSatisfy((e: BackupRestoreError) => e.code === 'UNSUPPORTED_VERSION');
+
+    // 8. Missing encryption metadata
+    await expect(
+      inspectAndDecryptMobileBackup(
+        JSON.stringify({ ...validObj, salt: '', iterations: 0 }),
+        'BackupPass-2026!'
+      )
+    ).rejects.toSatisfy((e: BackupRestoreError) => e.code === 'MISSING_ENCRYPTION_METADATA');
+
+    // 9. Tampered ciphertext
+    await expect(
+      inspectAndDecryptMobileBackup(
+        JSON.stringify({
+          ...validObj,
+          envelope: { ...validObj.envelope, iv: bytesToBase64(generateSalt(12)) },
+        }),
+        'BackupPass-2026!'
+      )
+    ).rejects.toSatisfy((e: BackupRestoreError) => e.code === 'CORRUPTED_OR_MODIFIED');
+
+    // 10. Invalid record schema rejected before returning/writing anything
+    const badSaltBytes = generateSalt(32);
+    const badSalt = bytesToBase64(badSaltBytes);
+    const badKey = await deriveEncryptionKeyBytes('BackupPass-2026!', badSaltBytes, 5000);
+    const badEnv = encryptVault([{ id: '', type: 'login', title: '' }], badKey, {
+      aad: 'vaultify-backup-v1',
+    });
+    const badDigest = sha256Hex(
+      `1:${badSalt}:5000:${badEnv.iv}:${badEnv.ciphertext}:${badEnv.tag}`
+    );
+    const invalidRecordJson = JSON.stringify({
+      vaultifyBackup: true,
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      itemCount: 1,
+      integritySha256: badDigest,
+      salt: badSalt,
+      iterations: 5000,
+      envelope: badEnv,
+    });
+    await expect(
+      inspectAndDecryptMobileBackup(invalidRecordJson, 'BackupPass-2026!')
+    ).rejects.toSatisfy((e: BackupRestoreError) => e.code === 'INVALID_RECORD_SCHEMA');
+  });
+
+  it('prevents background auto-lock while Android DocumentPicker is open and supports content:// URI restore stages', async () => {
+    // Normal backgrounding locks when unlocked
+    expect(
+      shouldAutoLockOnAppStateTransition({
+        prevState: 'active',
+        nextState: 'background',
+        lockOnBackground: true,
+        status: 'unlocked',
+        systemModalActive: false,
+      })
+    ).toBe(true);
+
+    // DocumentPicker / ShareSheet modal active suppresses premature lock
+    let duringModalLockDecision = true;
+    await runWithSystemPickerBypass(async () => {
+      duringModalLockDecision = shouldAutoLockOnAppStateTransition({
+        prevState: 'active',
+        nextState: 'background',
+        lockOnBackground: true,
+        status: 'unlocked',
+        systemModalActive: true,
+      });
+    });
+    expect(duringModalLockDecision).toBe(false);
+
+    // Duplicate items inside backup are deduplicated cleanly; content:// URI read works
+    const dupItems = [SAMPLE_ITEMS[0], SAMPLE_ITEMS[0], SAMPLE_ITEMS[1]];
+    const backupWithDups = await exportMobileEncryptedBackup(dupItems, 'BackupPass-2026!', 5000);
+    const stages: RestoreStage[] = [];
+    const staged = await prepareBackupForRestore({
+      backupPassword: 'BackupPass-2026!',
+      existingItems: [SAMPLE_ITEMS[0]],
+      fileIo: {
+        pickBackupDocument: async () => ({
+          uri: 'content://com.whatsapp.provider.media/item/vaultify-backup.vaultify.json',
+          name: 'vaultify-backup.vaultify.json',
+        }),
+        readBackupUriText: async (uri) => {
+          expect(uri.startsWith('content://')).toBe(true);
+          return backupWithDups;
+        },
+      },
+      onStage: (s) => stages.push(s),
+    });
+
+    expect(staged).not.toBeNull();
+    expect(staged!.inspection.duplicateIdsInBackup).toBe(1);
+    expect(staged!.inspection.itemCount).toBe(2);
+    expect(staged!.overlappingCount).toBe(1);
+    expect(stages).toEqual([
+      'Selecting backup file',
+      'Reading backup',
+      'Validating backup',
+      'Verifying backup passphrase',
+      'Decrypting backup',
+    ]);
+  });
+
+  it('preserves existing vault on storage write failure and rolls back cleanly', async () => {
+    const backend = createFakeVaultBackend();
+    const secureStore = new MemorySecureStore();
+    const vaultFiles = new MemoryVaultFiles();
+    const storage = new MobileSecureStorage(secureStore, new StubBiometrics(), vaultFiles);
+    const store = createMobileStore({ api: new MobileApiClient(backend.mockFetch), storage });
+
+    await store.getState().register({
+      name: 'Alex Mercer',
+      email: 'rollback@example.com',
+      masterPassword: 'Rollback-Master-Password-2026!',
+    });
+    await store.getState().saveItem(SAMPLE_ITEMS[0]);
+    expect(store.getState().items).toHaveLength(1);
+
+    // Inject storage write failure during restore
+    vaultFiles.failNextWrite = true;
+    await expect(
+      store.getState().restoreBackup({
+        items: [SAMPLE_ITEMS[1], SAMPLE_ITEMS[2]],
+        mode: 'replace',
+      })
+    ).rejects.toThrow(/existing vault data was preserved/i);
+
+    // Original item remains intact after failed restore
+    expect(store.getState().items).toHaveLength(1);
+    expect(store.getState().items[0].id).toBe(SAMPLE_ITEMS[0].id);
+
+    // Readable error formatter check
+    expect(formatReadableRestoreError(new BackupRestoreError('INCORRECT_PASSPHRASE', 'Incorrect backup passphrase.'))).toContain(
+      'Existing vault data was preserved'
+    );
+  });
+
+  it('end-to-end: creates VAULTIFY_RESTORE_TEST, exports encrypted backup, deletes entry, restores, unlocks, and survives app restart', async () => {
+    const backend = createFakeVaultBackend();
+    const sharedSecureStore = new MemorySecureStore();
+    const sharedVaultFiles = new MemoryVaultFiles();
+    const api = new MobileApiClient(backend.mockFetch);
+
+    // Session 1: Register & create test entry VAULTIFY_RESTORE_TEST
+    const storage1 = new MobileSecureStorage(sharedSecureStore, new StubBiometrics(), sharedVaultFiles);
+    const store1 = createMobileStore({ api, storage: storage1 });
+    const masterPw = 'E2E-Master-Password-2026!';
+    const backupPw = 'E2E-Backup-Passphrase-2026!';
+
+    await store1.getState().register({
+      name: 'E2E Tester',
+      email: 'e2e.restore@example.com',
+      masterPassword: masterPw,
+    });
+
+    const testEntryId = '99999999-9999-4999-8999-999999999999';
+    const testSecret = 'Disposable-Test-Secret-999!';
+    await store1.getState().saveItem({
+      id: testEntryId,
+      type: 'login',
+      title: 'VAULTIFY_RESTORE_TEST',
+      username: 'qa_tester',
+      password: testSecret,
+      url: 'https://test.vaultify.local',
+      category: 'Testing',
+      createdAt: '2026-12-09T00:00:00Z',
+      updatedAt: '2026-12-09T00:00:00Z',
+    });
+    expect(store1.getState().items).toHaveLength(1);
+
+    // Export encrypted backup
+    const exportedJson = await exportMobileEncryptedBackup(store1.getState().items, backupPw, 5000);
+    const exportedObj = JSON.parse(exportedJson);
+    expect(exportedObj.envelope.ciphertext).toBeTruthy();
+    expect(exportedJson).not.toContain(testSecret);
+    expect(exportedJson).not.toContain('VAULTIFY_RESTORE_TEST');
+
+    // Remove test entry via normal app interface
+    await store1.getState().deleteItem(testEntryId);
+    expect(store1.getState().items).toHaveLength(0);
+
+    // Also verify encrypted backup restore works even if network goes offline during sync!
+    backend.setFailWrites(true);
+    const stages: RestoreStage[] = [];
+    const staged = await prepareBackupForRestore({
+      backupPassword: backupPw,
+      existingItems: store1.getState().items,
+      fileIo: {
+        pickBackupDocument: async () => ({
+          uri: 'content://downloads/public/vaultify-e2e.vaultify.json',
+          name: 'vaultify-e2e.vaultify.json',
+        }),
+        readBackupUriText: async () => exportedJson,
+      },
+      onStage: (s) => stages.push(s),
+    });
+    expect(staged).not.toBeNull();
+
+    const summary = await commitStagedBackupRestore({
+      staged: staged!,
+      mode: 'merge',
+      restoreBackup: store1.getState().restoreBackup,
+      isLockedAfterRestore: () => store1.getState().status !== 'unlocked',
+      onStage: (s) => stages.push(s),
+    });
+
+    expect(summary.restoredCount).toBe(1);
+    expect(summary.totalVaultCount).toBe(1);
+    expect(store1.getState().items.some((i) => i.title === 'VAULTIFY_RESTORE_TEST')).toBe(true);
+
+    // Simulate locking + unlocking while offline
+    await store1.getState().lockVault('manual');
+    expect(store1.getState().status).toBe('locked');
+    expect(store1.getState().items).toHaveLength(0);
+    await store1.getState().unlockWithMasterPassword(masterPw);
+    expect(store1.getState().items).toHaveLength(1);
+    expect(store1.getState().items[0].title).toBe('VAULTIFY_RESTORE_TEST');
+
+    // Simulate full app restart (fresh store instance reading persisted SecureStore + VaultFile)
+    backend.setFailWrites(false);
+    const storage2 = new MobileSecureStorage(sharedSecureStore, new StubBiometrics(), sharedVaultFiles);
+    const restartedStore = createMobileStore({ api, storage: storage2 });
+    await restartedStore.getState().bootstrap();
+    expect(restartedStore.getState().status).toBe('locked');
+
+    await restartedStore.getState().unlockWithMasterPassword(masterPw);
+    expect(restartedStore.getState().status).toBe('unlocked');
+    expect(restartedStore.getState().items).toHaveLength(1);
+    expect(restartedStore.getState().items[0].title).toBe('VAULTIFY_RESTORE_TEST');
+    expect(restartedStore.getState().items[0].password).toBe(testSecret);
+  });
+
+  it('supports Android duplicate download filenames, Web/legacy item schemas, content:// reads, and SAF folder write fallbacks', async () => {
+    expect(isSupportedBackupFilename('vaultify-backup-20261210.vaultify.json (1)')).toBe(true);
+    expect(isSupportedBackupFilename('vaultify-backup-20261210.json (2)')).toBe(true);
+    expect(isSupportedBackupFilename('vaultify-backup-noext', 'application/json')).toBe(true);
+    expect(isSupportedBackupFilename('photo.png', 'image/png')).toBe(false);
+
+    // Web/legacy backup with null optional fields and websiteName/websiteUrl keys
+    const salt = generateSalt(32);
+    const pass = 'WebCompat-Backup-2026!';
+    const key = await deriveEncryptionKeyBytes(pass, salt, 2000);
+    const legacyItems = [
+      {
+        id: 'legacy-1',
+        type: 'login',
+        websiteName: 'Web Exported Entry',
+        websiteUrl: 'https://portal.example.com',
+        username: 'webuser',
+        email: null,
+        password: 'WebPassword!99',
+        notes: null,
+        category: '',
+        tags: null,
+      },
+    ];
+    const env = encryptVault(legacyItems, key, { aad: 'vaultify-backup-v1' });
+    const saltB64 = bytesToBase64(salt);
+    const webBackup = JSON.stringify({
+      vaultifyBackup: true,
+      formatVersion: 1,
+      exportedAt: '2026-12-10T10:00:00Z',
+      itemCount: 1,
+      integritySha256: sha256Hex(
+        `1:${saltB64}:2000:${env.iv}:${env.ciphertext}:${env.tag}`
+      ),
+      salt: saltB64,
+      iterations: 2000,
+      envelope: env,
+    });
+
+    const parsedWeb = await inspectAndDecryptMobileBackup(webBackup, pass);
+    expect(parsedWeb.itemCount).toBe(1);
+    expect(parsedWeb.items[0].title).toBe('Web Exported Entry');
+    expect(parsedWeb.items[0].url).toBe('https://portal.example.com');
+    expect(parsedWeb.items[0].password).toBe('WebPassword!99');
+    expect(parsedWeb.items[0].category).toBe('General');
+
+    // Android content:// primary read + SAF folder write fallback when Expo FileSystem rejects provider authority
+    const contentUri = 'content://com.android.providers.downloads.documents/document/42';
+    const readBack = await readAndroidOrCacheUri(contentUri, {
+      platformOS: 'android',
+      readNativeContentUri: async () => webBackup,
+      readFileSystem: async () => {
+        throw new Error('Unsupported scheme for location');
+      },
+    });
+    expect(readBack).toBe(webBackup);
+
+    await expect(
+      readAndroidOrCacheUri(contentUri, {
+        platformOS: 'android',
+        readNativeContentUri: async () => {
+          const err: any = new Error('Denied');
+          err.code = 'STORAGE_PERMISSION_DENIED';
+          throw err;
+        },
+        readFileSystem: async () => {
+          throw new Error('Unsupported scheme');
+        },
+      })
+    ).rejects.toMatchObject({ code: 'STORAGE_ACCESS_ERROR' });
+
+    let writtenViaNative = '';
+    await writeSafContentUri(contentUri, webBackup, {
+      platformOS: 'android',
+      writeFileSystem: async () => {
+        throw new Error('Unsupported scheme for location');
+      },
+      writeNativeContentUri: async (_u, c) => {
+        writtenViaNative = c;
+        return true;
+      },
+    });
+    expect(writtenViaNative).toBe(webBackup);
+  });
+});
