@@ -1,34 +1,47 @@
-# Vaultify – Final Testing & Build Verification Report (Phase D)
+# VAULTIFY – FINAL AUTOMATED TEST REPORT
 
-**Date:** 2026-12-14  
-**Workspace:** `C:\Project\VAULTIFY`  
-**Branch / Latest Synced Commit:** `migration/expo-sdk-54-16kb` (`9d332016c0515c588e74ad1b06cd4596646e6845`)  
-
----
-
-## 1. Unified Command, Build & Automated Test Matrix
-
-| Module | Check / Command | Latest Observed Result | Status | Notes / Details |
-|---|---|---|---|---|
-| **Backend** *(Reused post-edit Phase 2G Process 2 — zero subsequent `backend/` code edits)* | `cd backend && npm run build` (`tsc`) | `exit 0` | **PASS** | Compiles cleanly to `backend/dist/server.js`. |
-| **Backend** | `cd backend && npm test` (`vitest run` vs `vaultify_test_db`) | `Test Files 13 passed (13)`, `Tests 80 passed (80)`, `0` failed, `0` skipped (`14.96s`) | **PASS** | Covers auth, sessions, health (`200`/`503`/probe rate-limit skip), OCC concurrency, 2FA, sharing, emergency, attachments, password rotation, DB guard. |
-| **Backend** | `ensure-base-schema.mjs` + `prisma migrate deploy` + `migrate diff --exit-code` *(isolated scratch DB)* | `All migrations have been successfully applied`; `No difference detected.` (`exit 0`) | **PASS** | `vaultify_db` preserved untouched (`VAULTIFY_DB_USERS=2`). |
-| **Frontend** *(Freshly executed)* | `cd frontend && npm run build` (`tsc && vite build`) | `exit 0` (`2700` modules built in `30.38s`) | **PASS** | Clean production Vite chunk bundle in `frontend/dist/`. |
-| **Frontend** *(Freshly executed)* | `cd frontend && npm test` (`vitest run`) | `Test Files 11 passed (11)`, `Tests 72 passed (72)`, `0` failed, `0` skipped (`25.90s`) | **PASS** | Covers WebCrypto, attachments, sharing, vault integration, pages, dashboard, security audit, UI components. |
-| **Frontend / Repo** | `npm run lint` | Not configured | **NOT TESTED** | Neither root nor workspace `package.json` defines an ESLint `lint` script. |
-| **Browser Extension** *(Freshly executed)* | `cd apps/browser-extension && npm run build` (`tsc --noEmit && node scripts/build.mjs`) | `exit 0` (`dist/manifest.json` `manifest_version=3`, `short_name=Vaultify`) | **PASS** | Popup, Options, Background SW (`background.js`), Content Script (`content.js`). |
-| **Browser Extension** *(Freshly executed)* | `cd apps/browser-extension && npm test` (`vitest run`) | `Test Files 3 passed (3)`, `Tests 8 passed (8)`, `0` failed, `0` skipped (`5.21s`) | **PASS** | Covers `originMatcher`, `contentAutofill`, `backgroundSecurity`. Controlled live Chrome browser autofill smoke test left **NOT TESTED** in this pass. |
-| **Root Crypto Audit** *(Freshly executed)* | `npx vitest run tests/crypto/cryptoAudit.test.ts` | `Test Files 1 passed (1)`, `Tests 38 passed (38)`, `0` failed (`2.00s`) | **PASS** | Cross-stack cryptographic audit verification. |
-| **Mobile** *(Freshly executed)* | `cd apps/mobile && npx tsc --noEmit` | `exit 0` | **PASS** | Expo SDK `54.0.38` / RN `0.81.5` TypeScript check clean. |
-| **Mobile** *(Freshly executed)* | `cd apps/mobile && npx vitest run` | `Test Files 9 passed (9)`, `Tests 40 passed (40)`, `0` failed, `0` skipped (`11.20s`) | **PASS** | Covers `apiContractCompatibility`, `biometricsStorage`, `startupNavigation`, `cryptoInterop`, `backupRestore`, `registrationFlow`, `vaultSync`, `persistenceRestart`, `authParityAndDiagnostics`. |
-| **Mobile <-> Backend E2E** *(Reused verified Phase 2F Process 6)* | `cd apps/mobile && npx vitest run -c vitest.e2e.config.ts` | `Test Files 1 passed (1)`, `Tests 1 passed (1)` (`1140 ms`) | **PASS** | Verified against compiled `backend/dist/server.js` + `vaultify_test_db` (`VAULTIFY_DB_USERS=2` untouched). |
-| **Playwright Web/Extension E2E** | `npx playwright test` | Not run in this pass | **NOT TESTED** | Requires live browser/server orchestration (`tests/e2e/*`). |
-| **Android Pre-Prod Release & 16 KB** *(Historical Phase 2E.2 / 2F)* | `:app:assembleRelease` / `:app:bundleRelease` + `zipalign` + `llvm-readelf` + ADB (`Vaultify_16KB_Test` & `CPH2681`) | `40/40` 64-bit `.so` ELF alignment **PASS**, `zipalign -P 16` **PASS**, API 36 16 KB emulator & OPPO A3x 5G launch **PASS** | **PASS** *(Pre-Prod Debug-Signed)* | Rebuilding a genuine **production** AAB/APK with upload keystore & HTTPS `EXPO_PUBLIC_API_URL` remains **BLOCKED**; interactive post-auth UI flows on hardware remain **NOT TESTED**. |
+**Project:** `C:\Project\VAULTIFY`  
+**Execution Date:** `2026-12-15`  
+**Note:** Reports exact observed tool outputs from this session after all remediation edits (`VAULTIFY_RELEASE_READINESS_FIX_REPORT.md`).
 
 ---
 
-## 2. Aggregate Automated Verification Summary
+## Cross-Workspace Summary
 
-- **Combined Automated Suites Passing:** `13 + 11 + 3 + 1 + 9 + 1 = 38` test files, **`80 + 72 + 8 + 38 + 40 + 1 = 239` tests passed, `0` failed, `0` skipped**.
-- **TypeScript & Production Compilation:** Backend (`tsc`), Frontend (`tsc && vite build`), Browser Extension (`tsc --noEmit && vite build`), Mobile (`tsc --noEmit`) all exited **`0`**.
+| Workspace | Command(s) | Status | Result |
+|---|---|---|---|
+| **Mobile (`apps/mobile`)** | `npm run typecheck` (`tsc --noEmit`) | **COMPLETED – PASS** | Exit code `0` (0 TypeScript errors) |
+| **Mobile (`apps/mobile`)** | `npm test` (`vitest run`) | **COMPLETED – PASS** | **10/10 files passed, 45/45 tests passed, 0 failed, 0 skipped** (`3.84s`; `liveBackendE2E.runner.ts` excluded by naming) |
+| **Frontend (`frontend`)** | `npm run build` (`tsc && vite build`) | **COMPLETED – PASS** | Exit code `0` (2,700 modules built cleanly in `8.40s`) |
+| **Frontend (`frontend`)** | `npm test` (`vitest run`) | **COMPLETED – PASS** | **11/11 files passed, 72/72 tests passed, 0 failed, 0 skipped** (`10.62s`) |
+| **Browser Extension (`apps/browser-extension`)** | `npm run build` (`tsc --noEmit && node scripts/build.mjs`) | **COMPLETED – PASS** | Exit code `0` (MV3 popup + background + content bundles built cleanly) |
+| **Browser Extension (`apps/browser-extension`)** | `npm test` (`vitest run`) | **COMPLETED – PASS** | **3/3 files passed, 8/8 tests passed, 0 failed, 0 skipped** (`4.57s`) |
+| **Root Cryptographic Audit (`tests/crypto/cryptoAudit.test.ts`)** | `npx vitest run tests/crypto/cryptoAudit.test.ts` | **COMPLETED – PASS** | **1/1 file passed, 38/38 tests passed, 0 failed, 0 skipped** (`1.91s`) |
+| **Backend (`backend`)** | `npm run build` (`tsc`) | **COMPLETED – PASS** | Exit code `0` |
+| **Backend (`backend`)** | `npm test` (`vitest run`) | **PARTIAL / BLOCKED BY STOPPED LOCAL DB** | **3 files (`16` tests) passed** (unit/controller/OCC suites); **10 DB integration files (`11` failed, `53` skipped)** failed with `Can't reach database server at localhost:5432` because local PostgreSQL was intentionally left stopped to avoid `beforeAll`/`afterAll` `deleteMany()` teardown against local `.pgdata` |
+| **Production Backend (`https://vaultify-qs6r.onrender.com/api/health`)** | Read-only `GET /api/health` | **COMPLETED – PASS ON RETRY** | Cold wake timed out initial `35s` check; immediate follow-up `GET /api/health` returned **`HTTP 200`** (`{"success":true,"message":"Vaultify API is running","version":"1.0.0","database":"connected"}`) |
 
+---
+
+## Mobile Suite Breakdown (`apps/mobile`: 10/10 Files, 45/45 Passed)
+
+1. `tests/apiContractCompatibility.test.ts` — `3/3` passed (`31ms`)
+2. `tests/biometricsStorage.test.ts` — `3/3` passed (`18ms`)
+3. `tests/cryptoInterop.test.ts` — `5/5` passed (`87ms`)
+4. `tests/startupNavigation.test.ts` — `5/5` passed (`8ms`)
+5. `tests/backupRestore.test.ts` — `6/6` passed (`777ms`)
+6. `tests/releaseReadinessFixes.test.ts` *(Phases 1, 2, 3, 4 & 6 regression suite)* — `5/5` passed (`952ms`)
+7. `tests/persistenceRestart.test.ts` — `2/2` passed (`1541ms`)
+8. `tests/vaultSync.test.ts` — `5/5` passed (`1186ms`)
+9. `tests/registrationFlow.test.ts` — `8/8` passed (`1352ms`)
+10. `tests/authParityAndDiagnostics.test.ts` — `3/3` passed (`2430ms`)
+
+---
+
+## Coverage of Critical Security & Functional Assertions
+
+- **Identity Field Preservation (`releaseReadinessFixes.test.ts`):** Confirmed `buildVaultItemCandidate` + `validateVaultItem` preserve `city`, `state`, `postalCode`, `country`, `dateOfBirth`, `favorite`, and `tags` across edits.
+- **API Timeout & Deduplication (`releaseReadinessFixes.test.ts`, `registrationFlow.test.ts`):** Confirmed `DEFAULT_API_TIMEOUT_MS >= 30000` (`35000`), `HEALTH_CHECK_TIMEOUT_MS = 35000`, `checkHealth` deduplication (`1` network call for 2 concurrent calls), and cold-start error copy.
+- **Session Expiration Safety (`releaseReadinessFixes.test.ts`, `vaultSync.test.ts`):** Confirmed `401` wipes session tokens & biometric wrap while preserving AES-256-GCM snapshot on disk and populating `syncError` for login/welcome banners.
+- **Auto-Lock (`releaseReadinessFixes.test.ts`, `backupRestore.test.ts`, `persistenceRestart.test.ts`):** Confirmed `isInactivityTimeoutElapsed` evaluates live `autoLockMinutes` and SAF `DocumentPicker` bypass prevents premature locking.
+- **Mobile 2FA Workflow (`releaseReadinessFixes.test.ts`):** Confirmed `setupTwoFactor` -> `enableTwoFactor` -> login `requires_2fa` -> `verify2FA` -> `regenerateTwoFactorRecoveryCodes` -> wrong-code `disableTwoFactor` keeps session intact -> ZK password `disableTwoFactor`, with zero secrets in `SecureStore`, network payloads, or sanitized dev logs.

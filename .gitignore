@@ -83,3 +83,6 @@ playwright/.cache/
 .migration-backups/
 postgres-server.log
 
+# User encrypted vault backup exports (never commit private vault backups)
+*.vaultify.json
+
