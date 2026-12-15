@@ -154,9 +154,11 @@ export default function BackupRestoreScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 }}>
         <Pressable
           onPress={() => !busy && router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
           style={{
-            width: 38,
-            height: 38,
+            width: 48,
+            height: 48,
             borderRadius: 12,
             backgroundColor: palette.surface,
             borderWidth: 1,
@@ -165,7 +167,7 @@ export default function BackupRestoreScreen() {
             justifyContent: 'center',
           }}
         >
-          <ArrowLeft size={18} color={palette.text} />
+          <ArrowLeft size={20} color={palette.text} />
         </Pressable>
         <Text style={{ color: palette.text, fontSize: 22, fontWeight: '800' }}>
           Encrypted Backup & Restore
@@ -332,7 +334,13 @@ export default function BackupRestoreScreen() {
           autoCapitalize="none"
           placeholder="Strong backup passphrase"
           rightElement={
-            <Pressable onPress={() => setShowExportPw((v) => !v)} hitSlop={8}>
+            <Pressable
+              onPress={() => setShowExportPw((v) => !v)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={showExportPw ? 'Hide export passphrase' : 'Show export passphrase'}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               {showExportPw ? (
                 <EyeOff size={18} color={palette.textMuted} />
               ) : (
@@ -380,7 +388,13 @@ export default function BackupRestoreScreen() {
           autoCapitalize="none"
           placeholder="Passphrase used when exporting"
           rightElement={
-            <Pressable onPress={() => setShowImportPw((v) => !v)} hitSlop={8}>
+            <Pressable
+              onPress={() => setShowImportPw((v) => !v)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={showImportPw ? 'Hide import passphrase' : 'Show import passphrase'}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               {showImportPw ? (
                 <EyeOff size={18} color={palette.textMuted} />
               ) : (

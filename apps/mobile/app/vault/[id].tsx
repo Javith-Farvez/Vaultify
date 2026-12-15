@@ -76,7 +76,13 @@ export default function VaultItemDetailScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, gap: 8 }}>
           <Text style={{ color: palette.text, fontSize: 15, flex: 1 }}>{shown}</Text>
           {options?.secret ? (
-            <Pressable onPress={() => setRevealSecret((v) => !v)} hitSlop={8}>
+            <Pressable
+              onPress={() => setRevealSecret((v) => !v)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={revealSecret ? `Hide ${label}` : `Reveal ${label}`}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               {revealSecret ? (
                 <EyeOff size={18} color={palette.textMuted} />
               ) : (
@@ -85,7 +91,13 @@ export default function VaultItemDetailScreen() {
             </Pressable>
           ) : null}
           {options?.copyable ? (
-            <Pressable onPress={() => copySensitiveWithAutoClear(label, value)} hitSlop={8}>
+            <Pressable
+              onPress={() => copySensitiveWithAutoClear(label, value)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={`Copy ${label}`}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               <Copy size={18} color={palette.primary} />
             </Pressable>
           ) : null}
@@ -99,9 +111,11 @@ export default function VaultItemDetailScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         <Pressable
           onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
           style={{
-            width: 38,
-            height: 38,
+            width: 48,
+            height: 48,
             borderRadius: 12,
             backgroundColor: palette.surface,
             borderWidth: 1,
@@ -110,15 +124,18 @@ export default function VaultItemDetailScreen() {
             justifyContent: 'center',
           }}
         >
-          <ArrowLeft size={18} color={palette.text} />
+          <ArrowLeft size={20} color={palette.text} />
         </Pressable>
 
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Pressable
             onPress={() => saveItem({ ...item, favorite: !item.favorite })}
+            accessibilityRole="button"
+            accessibilityLabel={item.favorite ? 'Remove from favorites' : 'Mark as favorite'}
+            accessibilityState={{ selected: Boolean(item.favorite) }}
             style={{
-              width: 38,
-              height: 38,
+              width: 48,
+              height: 48,
               borderRadius: 12,
               backgroundColor: palette.surface,
               borderWidth: 1,
@@ -128,16 +145,18 @@ export default function VaultItemDetailScreen() {
             }}
           >
             <Star
-              size={18}
+              size={20}
               color={item.favorite ? palette.warning : palette.textMuted}
               fill={item.favorite ? palette.warning : 'transparent'}
             />
           </Pressable>
           <Pressable
             onPress={() => router.push(`/vault/edit?id=${item.id}&type=${item.type}`)}
+            accessibilityRole="button"
+            accessibilityLabel="Edit encrypted item"
             style={{
-              width: 38,
-              height: 38,
+              width: 48,
+              height: 48,
               borderRadius: 12,
               backgroundColor: palette.surface,
               borderWidth: 1,
@@ -146,7 +165,7 @@ export default function VaultItemDetailScreen() {
               justifyContent: 'center',
             }}
           >
-            <Edit3 size={18} color={palette.primary} />
+            <Edit3 size={20} color={palette.primary} />
           </Pressable>
         </View>
       </View>
@@ -163,7 +182,12 @@ export default function VaultItemDetailScreen() {
         {renderField('Website URL', item.url, { copyable: true })}
         {renderField('Full Name', item.fullName, { copyable: true })}
         {renderField('Phone', item.phone, { copyable: true })}
-        {renderField('Address', item.address)}
+        {renderField('Address', item.address, { copyable: true })}
+        {renderField('City', item.city)}
+        {renderField('State / Region', item.state)}
+        {renderField('Postal Code', item.postalCode)}
+        {renderField('Country', item.country)}
+        {renderField('Date of Birth', item.dateOfBirth)}
         {renderField('Cardholder', item.cardholderName, { copyable: true })}
         {renderField('Card Number', item.cardNumber, { secret: true, tail: 4, copyable: true })}
         {renderField('Expiration', item.cardExpiry)}

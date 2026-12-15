@@ -7,7 +7,8 @@ import {
 import { getOriginForDisplay, validateApiBaseUrl } from '../lib/network/apiUrl';
 import { logRegistrationStage } from '../lib/diagnostics/devLogger';
 
-export const DEFAULT_API_TIMEOUT_MS = 15000;
+export const DEFAULT_API_TIMEOUT_MS = 35000;
+export const HEALTH_CHECK_TIMEOUT_MS = 35000;
 
 export class ApiError extends Error {
   constructor(
@@ -64,7 +65,7 @@ function formatNetworkFailure(err: unknown, normalizedBaseUrl: string): ApiError
     lower.includes('timeout')
   ) {
     return new ApiError(
-      `Request timed out reaching the Vaultify server (${origin}). Verify the backend is running, Wi-Fi/cellular access is active, and no firewall is blocking the port.`,
+      `Request timed out reaching the Vaultify server (${origin}). If your server is on Render Free tier, a cold-start wake-up can take 20–35 seconds — wait a moment and tap Retry.`,
       0,
       'REQUEST_TIMEOUT'
     );
@@ -122,6 +123,7 @@ function extractValidationDetails(details: unknown): string {
 export class MobileApiClient {
   private readonly timeoutMs: number;
   private readonly platformOS?: string;
+  private readonly inFlightHealthChecks = new Map<string, Promise<{ status?: string; message?: string; database?: string }>>();
 
   constructor(
     private fetchFn: FetchLike = fetch,
@@ -248,11 +250,20 @@ export class MobileApiClient {
     return (parsed && parsed.data !== undefined ? parsed.data : parsed) as T;
   }
 
-  public checkHealth(apiUrl: string): Promise<{ status?: string; message?: string }> {
-    return this.request(apiUrl, '/health', {
+  public checkHealth(apiUrl: string): Promise<{ status?: string; message?: string; database?: string }> {
+    const cacheKey = apiUrl.trim();
+    const existing = this.inFlightHealthChecks.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+    const req = this.request<{ status?: string; message?: string; database?: string }>(apiUrl, '/health', {
       method: 'GET',
-      timeoutMs: Math.min(this.timeoutMs, 8000),
+      timeoutMs: this.timeoutMs === DEFAULT_API_TIMEOUT_MS ? HEALTH_CHECK_TIMEOUT_MS : this.timeoutMs,
+    }).finally(() => {
+      this.inFlightHealthChecks.delete(cacheKey);
     });
+    this.inFlightHealthChecks.set(cacheKey, req);
+    return req;
   }
 
   public register(
@@ -342,12 +353,32 @@ export class MobileApiClient {
   public disable2FA(
     apiUrl: string,
     token: string,
-    code: string
+    reauth: string | { code?: string; challenge?: string; clientResponse?: string }
   ): Promise<{ success?: boolean; enabled: boolean; message?: string }> {
+    const body =
+      typeof reauth === 'string'
+        ? { token: reauth, code: reauth }
+        : {
+            ...(reauth.code ? { token: reauth.code, code: reauth.code } : {}),
+            ...(reauth.challenge ? { challenge: reauth.challenge } : {}),
+            ...(reauth.clientResponse ? { clientResponse: reauth.clientResponse } : {}),
+          };
     return this.request(apiUrl, '/2fa/disable', {
       method: 'POST',
       token,
-      body: JSON.stringify({ token: code, code }),
+      body: JSON.stringify(body),
+    });
+  }
+
+  public regenerateRecoveryCodes(
+    apiUrl: string,
+    token: string,
+    reauth: { code?: string; challenge?: string; clientResponse?: string }
+  ): Promise<{ recoveryCodes: string[] }> {
+    return this.request(apiUrl, '/2fa/recovery/regenerate', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(reauth),
     });
   }
 

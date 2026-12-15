@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Eye, EyeOff, Fingerprint, Lock } from 'lucide-react-native';
@@ -22,16 +22,19 @@ export default function UnlockScreen() {
   const unlockWithBiometrics = useAppStore((s) => s.unlockWithBiometrics);
   const logout = useAppStore((s) => s.logout);
 
+  const actionRef = useRef(false);
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handlePasswordUnlock = async () => {
+    if (actionRef.current || loading) return;
     if (!password) {
       setError('Enter your Master Password');
       return;
     }
+    actionRef.current = true;
     setError(null);
     setLoading(true);
     try {
@@ -41,11 +44,14 @@ export default function UnlockScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Incorrect Master Password or locked vault');
     } finally {
+      actionRef.current = false;
       setLoading(false);
     }
   };
 
   const handleBiometricUnlock = async () => {
+    if (actionRef.current || loading) return;
+    actionRef.current = true;
     setError(null);
     setLoading(true);
     try {
@@ -54,6 +60,7 @@ export default function UnlockScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Biometric unlock failed');
     } finally {
+      actionRef.current = false;
       setLoading(false);
     }
   };
@@ -89,7 +96,13 @@ export default function UnlockScreen() {
           autoCapitalize="none"
           placeholder="Enter Master Password"
           rightElement={
-            <Pressable onPress={() => setShowPw((v) => !v)} hitSlop={8}>
+            <Pressable
+              onPress={() => setShowPw((v) => !v)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={showPw ? 'Hide Master Password' : 'Show Master Password'}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               {showPw ? (
                 <EyeOff size={18} color={palette.textMuted} />
               ) : (
@@ -99,7 +112,11 @@ export default function UnlockScreen() {
           }
         />
 
-        {error ? <Text style={{ color: palette.danger, marginBottom: 12 }}>{error}</Text> : null}
+        {error ? (
+          <Text accessibilityRole="alert" style={{ color: palette.danger, marginBottom: 12 }}>
+            {error}
+          </Text>
+        ) : null}
 
         <BrandButton title="Unlock Vault" loading={loading} onPress={handlePasswordUnlock} />
 

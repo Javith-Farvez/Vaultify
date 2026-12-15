@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, LogOut, Server, ShieldAlert } from 'lucide-react-native';
+import { ArrowLeft, LogOut, Server, ShieldAlert, ShieldCheck } from 'lucide-react-native';
 import { ScreenShell } from '../../src/components/ScreenShell';
 import { BrandButton, BrandCard, BrandInput, useThemePalette } from '../../src/components/ui';
 import { useAppStore } from '../../src/store/useAppStore';
@@ -19,6 +19,8 @@ export default function AccountInfoScreen() {
   const changeMasterPassword = useAppStore((s) => s.changeMasterPassword);
   const logout = useAppStore((s) => s.logout);
 
+  const serverBusyRef = useRef(false);
+  const rotateBusyRef = useRef(false);
   const [serverDraft, setServerDraft] = useState(apiUrl);
   const [serverBusy, setServerBusy] = useState(false);
   const [serverNotice, setServerNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -34,6 +36,8 @@ export default function AccountInfoScreen() {
   }, [apiUrl]);
 
   const handleSaveAndTestServer = async () => {
+    if (serverBusyRef.current || serverBusy) return;
+    serverBusyRef.current = true;
     setServerNotice(null);
     setServerBusy(true);
     try {
@@ -56,11 +60,13 @@ export default function AccountInfoScreen() {
         text: err instanceof Error ? err.message : 'Unable to reach Vaultify server',
       });
     } finally {
+      serverBusyRef.current = false;
       setServerBusy(false);
     }
   };
 
   const handleChangeMasterPassword = async () => {
+    if (rotateBusyRef.current || busy) return;
     setMsg(null);
     setError(null);
     if (newPassword.length < 12) {
@@ -71,6 +77,7 @@ export default function AccountInfoScreen() {
       setError('New Master Passwords do not match');
       return;
     }
+    rotateBusyRef.current = true;
     setBusy(true);
     try {
       await changeMasterPassword({ currentPassword, newPassword });
@@ -81,6 +88,7 @@ export default function AccountInfoScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to rotate Master Password');
     } finally {
+      rotateBusyRef.current = false;
       setBusy(false);
     }
   };
@@ -90,9 +98,11 @@ export default function AccountInfoScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 }}>
         <Pressable
           onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
           style={{
-            width: 38,
-            height: 38,
+            width: 48,
+            height: 48,
             borderRadius: 12,
             backgroundColor: palette.surface,
             borderWidth: 1,
@@ -101,7 +111,7 @@ export default function AccountInfoScreen() {
             justifyContent: 'center',
           }}
         >
-          <ArrowLeft size={18} color={palette.text} />
+          <ArrowLeft size={20} color={palette.text} />
         </Pressable>
         <Text style={{ color: palette.text, fontSize: 22, fontWeight: '800' }}>
           Account & Recovery
@@ -117,6 +127,18 @@ export default function AccountInfoScreen() {
         <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '700', marginTop: 8 }}>
           2FA: {user?.twoFactorEnabled ? 'Enabled' : 'Not Configured'} • Vault Version v{vaultVersion}
         </Text>
+        <View style={{ marginTop: 12 }}>
+          <BrandButton
+            title={
+              user?.twoFactorEnabled
+                ? 'Manage Two-Factor Authentication'
+                : 'Enable Two-Factor Authentication'
+            }
+            variant="secondary"
+            icon={<ShieldCheck size={16} color={palette.primary} />}
+            onPress={() => router.push('/settings/two-factor')}
+          />
+        </View>
       </BrandCard>
 
       <BrandCard style={{ marginBottom: 16 }}>
@@ -149,7 +171,7 @@ export default function AccountInfoScreen() {
           </Text>
         ) : null}
         <BrandButton
-          title={serverBusy ? 'Testing Server & DB...' : 'Save & Test Connection'}
+          title={serverBusy ? 'Testing Server (up to 35s)...' : 'Save & Test Connection'}
           variant="secondary"
           loading={serverBusy}
           onPress={handleSaveAndTestServer}

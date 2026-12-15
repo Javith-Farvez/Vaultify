@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ChevronRight, Download, Fingerprint, Lock, User } from 'lucide-react-native';
+import { ChevronRight, Download, Fingerprint, Lock, ShieldCheck, User } from 'lucide-react-native';
 import { ScreenShell } from '../../src/components/ScreenShell';
 import { BrandButton, BrandCard, ScreenHeader, useThemePalette } from '../../src/components/ui';
 import { useAppStore } from '../../src/store/useAppStore';
@@ -12,6 +12,7 @@ const TIMEOUT_OPTIONS: Array<1 | 5 | 10 | 15 | 30> = [1, 5, 10, 15, 30];
 export default function SettingsScreen() {
   const palette = useThemePalette();
   const router = useRouter();
+  const user = useAppStore((s) => s.user);
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const lockVault = useAppStore((s) => s.lockVault);
@@ -51,8 +52,13 @@ export default function SettingsScreen() {
               <Pressable
                 key={mins}
                 onPress={() => updateSettings({ autoLockMinutes: mins })}
+                accessibilityRole="button"
+                accessibilityLabel={`Auto-lock after ${mins} minutes`}
+                accessibilityState={{ selected: active }}
                 style={{
                   flex: 1,
+                  minHeight: 44,
+                  justifyContent: 'center',
                   paddingVertical: 8,
                   borderRadius: 10,
                   alignItems: 'center',
@@ -132,6 +138,16 @@ export default function SettingsScreen() {
         onPress={() => router.push('/settings/biometrics')}
       />
       <NavRow
+        icon={<ShieldCheck size={18} color={palette.primary} />}
+        title="Two-Factor Authentication (2FA)"
+        subtitle={
+          user?.twoFactorEnabled
+            ? 'Enabled (Authenticator TOTP + Recovery Codes)'
+            : 'Not Configured — Enroll Authenticator App'
+        }
+        onPress={() => router.push('/settings/two-factor')}
+      />
+      <NavRow
         icon={<Download size={18} color={palette.primary} />}
         title="Encrypted Backup & Restore"
         subtitle="Export or import .vaultify.json backups locally"
@@ -169,7 +185,12 @@ function RowToggle({
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 }}>
       <Text style={{ color: palette.text, fontSize: 13 }}>{label}</Text>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: palette.primary }} />
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        accessibilityLabel={label}
+        trackColor={{ true: palette.primary }}
+      />
     </View>
   );
 }
@@ -189,7 +210,10 @@ function NavRow({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}: ${subtitle}`}
       style={{
+        minHeight: 60,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,

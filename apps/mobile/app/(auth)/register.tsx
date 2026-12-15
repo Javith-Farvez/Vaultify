@@ -33,6 +33,7 @@ export default function RegisterScreen() {
   const apiUrl = useAppStore((s) => s.settings.apiUrl);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const submittingRef = useRef(false);
+  const testingServerRef = useRef(false);
 
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -71,6 +72,8 @@ export default function RegisterScreen() {
   const strength = evaluatePasswordStrength(mpVal || '');
 
   const handleSaveAndTestServer = async () => {
+    if (testingServerRef.current || testingServer) return;
+    testingServerRef.current = true;
     setServerCheckStatus(null);
     setServerError(null);
     setTestingServer(true);
@@ -89,6 +92,7 @@ export default function RegisterScreen() {
         message: err instanceof Error ? err.message : 'Unable to reach Vaultify server',
       });
     } finally {
+      testingServerRef.current = false;
       setTestingServer(false);
     }
   };
@@ -122,7 +126,17 @@ export default function RegisterScreen() {
       <BrandCard style={{ marginBottom: 14 }}>
         <Pressable
           onPress={() => setShowServerConfig((v) => !v)}
-          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel={
+            showServerConfig ? 'Hide server endpoint settings' : 'Configure Vaultify server endpoint'
+          }
+          style={{
+            minHeight: 44,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
             <Server size={16} color={apiUrl ? palette.primary : palette.warning} />
@@ -161,7 +175,9 @@ export default function RegisterScreen() {
               placeholder="https://api.example.com/api"
             />
             <BrandButton
-              title={testingServer ? 'Testing Connection...' : 'Save & Test Connection'}
+              title={
+                testingServer ? 'Connecting (cold start up to 35s)...' : 'Save & Test Connection'
+              }
               variant="secondary"
               loading={testingServer}
               onPress={handleSaveAndTestServer}
@@ -228,7 +244,13 @@ export default function RegisterScreen() {
               placeholder="Strong memorable passphrase"
               error={errors.masterPassword?.message}
               rightElement={
-                <Pressable onPress={() => setShowPw((v) => !v)} hitSlop={8}>
+                <Pressable
+                  onPress={() => setShowPw((v) => !v)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPw ? 'Hide Master Password' : 'Show Master Password'}
+                  style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+                >
                   {showPw ? (
                     <EyeOff size={18} color={palette.textMuted} />
                   ) : (
@@ -305,7 +327,12 @@ export default function RegisterScreen() {
       </BrandCard>
 
       <View style={{ marginTop: 18, alignItems: 'center' }}>
-        <Pressable onPress={() => !busy && router.replace('/(auth)/login')}>
+        <Pressable
+          onPress={() => !busy && router.replace('/(auth)/login')}
+          accessibilityRole="button"
+          accessibilityLabel="Already have a Vaultify account? Sign In"
+          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
+        >
           <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 14 }}>
             Already have a Vaultify account? Sign In
           </Text>

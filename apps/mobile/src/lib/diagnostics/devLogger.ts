@@ -22,6 +22,7 @@ const FORBIDDEN_LOG_KEYS = [
   'saltb64',
   'recoverycode',
   'totpcode',
+  'otpauth',
   'verifier',
 ];
 

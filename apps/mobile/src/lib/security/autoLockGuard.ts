@@ -27,6 +27,18 @@ export async function runWithSystemPickerBypass<T>(fn: () => Promise<T>): Promis
   }
 }
 
+export function isInactivityTimeoutElapsed(
+  lastActivityAt: number,
+  autoLockMinutes: number,
+  now: number = Date.now()
+): boolean {
+  if (!Number.isFinite(autoLockMinutes) || autoLockMinutes <= 0) {
+    return false;
+  }
+  const idleMs = Math.max(0, now - lastActivityAt);
+  return idleMs >= autoLockMinutes * 60 * 1000;
+}
+
 export function shouldAutoLockOnAppStateTransition(params: {
   prevState: string;
   nextState: string;

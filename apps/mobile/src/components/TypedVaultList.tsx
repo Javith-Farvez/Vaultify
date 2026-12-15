@@ -45,9 +45,11 @@ export function TypedVaultList({
         {showBack ? (
           <Pressable
             onPress={() => router.back()}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
             style={{
-              width: 38,
-              height: 38,
+              width: 48,
+              height: 48,
               borderRadius: 12,
               backgroundColor: palette.surface,
               borderWidth: 1,
@@ -56,7 +58,7 @@ export function TypedVaultList({
               justifyContent: 'center',
             }}
           >
-            <ArrowLeft size={18} color={palette.text} />
+            <ArrowLeft size={20} color={palette.text} />
           </Pressable>
         ) : null}
         <View style={{ flex: 1 }}>
@@ -65,16 +67,18 @@ export function TypedVaultList({
         </View>
         <Pressable
           onPress={() => router.push(`/vault/edit?type=${targetCreateType}`)}
+          accessibilityRole="button"
+          accessibilityLabel={`Add new ${targetCreateType}`}
           style={{
-            width: 40,
-            height: 40,
+            width: 48,
+            height: 48,
             borderRadius: 12,
             backgroundColor: palette.primary,
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
-          <Plus size={20} color={palette.onPrimary} />
+          <Plus size={22} color={palette.onPrimary} />
         </Pressable>
       </View>
 
@@ -96,6 +100,7 @@ export function TypedVaultList({
           <TextInput
             value={query}
             onChangeText={setQuery}
+            accessibilityLabel={`Search ${title}`}
             placeholder="Search decrypted vault..."
             placeholderTextColor={palette.textSubtle}
             style={{ flex: 1, color: palette.text, paddingVertical: 10, fontSize: 14 }}
@@ -103,7 +108,12 @@ export function TypedVaultList({
         </View>
         <Pressable
           onPress={() => setFavoritesOnly((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel="Toggle favorites filter"
+          accessibilityState={{ selected: favoritesOnly }}
           style={{
+            minWidth: 48,
+            minHeight: 48,
             paddingHorizontal: 12,
             borderRadius: 12,
             borderWidth: 1,

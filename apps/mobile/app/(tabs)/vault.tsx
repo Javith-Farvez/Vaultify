@@ -48,16 +48,18 @@ export default function VaultTabScreen() {
         </View>
         <Pressable
           onPress={() => router.push(`/vault/edit?type=${typeFilter === 'all' ? 'login' : typeFilter}`)}
+          accessibilityRole="button"
+          accessibilityLabel="Add new encrypted item"
           style={{
-            width: 40,
-            height: 40,
+            width: 48,
+            height: 48,
             borderRadius: 12,
             backgroundColor: palette.primary,
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
-          <Plus size={20} color={palette.onPrimary} />
+          <Plus size={22} color={palette.onPrimary} />
         </Pressable>
       </View>
 
@@ -79,6 +81,7 @@ export default function VaultTabScreen() {
           <TextInput
             value={query}
             onChangeText={setQuery}
+            accessibilityLabel="Search vault entries"
             placeholder="Search titles, usernames, URLs..."
             placeholderTextColor={palette.textSubtle}
             style={{ flex: 1, color: palette.text, paddingVertical: 10, fontSize: 14 }}
@@ -86,7 +89,12 @@ export default function VaultTabScreen() {
         </View>
         <Pressable
           onPress={() => setFavoritesOnly((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel="Toggle favorites filter"
+          accessibilityState={{ selected: favoritesOnly }}
           style={{
+            minWidth: 48,
+            minHeight: 48,
             paddingHorizontal: 12,
             borderRadius: 12,
             borderWidth: 1,
@@ -111,7 +119,12 @@ export default function VaultTabScreen() {
             <Pressable
               key={f.key}
               onPress={() => setTypeFilter(f.key)}
+              accessibilityRole="button"
+              accessibilityLabel={`Filter by ${f.label}`}
+              accessibilityState={{ selected: active }}
               style={{
+                minHeight: 40,
+                justifyContent: 'center',
                 paddingHorizontal: 13,
                 paddingVertical: 7,
                 borderRadius: 99,
@@ -136,7 +149,12 @@ export default function VaultTabScreen() {
             <Pressable
               key={cat}
               onPress={() => setCategory(cat)}
+              accessibilityRole="button"
+              accessibilityLabel={`Filter by category ${cat}`}
+              accessibilityState={{ selected: active }}
               style={{
+                minHeight: 38,
+                justifyContent: 'center',
                 paddingHorizontal: 11,
                 paddingVertical: 5,
                 borderRadius: 99,

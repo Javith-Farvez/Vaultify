@@ -103,6 +103,7 @@ export interface MobileAppState {
   updateSettings: (partial: Partial<MobileSettings>) => Promise<void>;
   touchActivity: () => void;
   setClipboardBanner: (msg: string | null) => void;
+  clearSessionNotice: () => void;
 
   register: (input: {
     name: string;
@@ -135,6 +136,19 @@ export interface MobileAppState {
     currentPassword: string;
     newPassword: string;
   }) => Promise<void>;
+
+  setupTwoFactor: () => Promise<{
+    secret: string;
+    otpAuthUrl: string;
+    qrCodeDataUrl?: string;
+    recoveryCodes: string[];
+  }>;
+  enableTwoFactor: (code: string) => Promise<void>;
+  disableTwoFactor: (input: { code?: string; masterPassword?: string }) => Promise<void>;
+  regenerateTwoFactorRecoveryCodes: (input: {
+    code?: string;
+    masterPassword?: string;
+  }) => Promise<string[]>;
 
   fetchSessions: () => Promise<void>;
   revokeSession: (sessionId: string) => Promise<void>;
@@ -218,6 +232,8 @@ export function createMobileStore(
 ) {
   const { api, storage } = deps;
   let registrationInFlight = false;
+  let loginInFlight = false;
+  let unlockInFlight = false;
   let syncQueueTail: Promise<unknown> = Promise.resolve();
 
   const enqueueSyncOperation = <T,>(task: () => Promise<T>): Promise<T> => {
@@ -227,6 +243,35 @@ export function createMobileStore(
   };
 
   return create<MobileAppState>((set, get) => {
+    const buildTwoFactorReauthPayload = async (input: {
+      code?: string;
+      masterPassword?: string;
+    }): Promise<{ code?: string; challenge?: string; clientResponse?: string }> => {
+      const { user, authSalt, settings } = get();
+      if (!user || !authSalt) {
+        throw new Error('Sign in before managing Two-Factor Authentication.');
+      }
+      const trimmedCode = input.code?.trim();
+      if (trimmedCode) {
+        return { code: trimmedCode };
+      }
+      if (!input.masterPassword) {
+        throw new Error(
+          'Enter a 6-digit verification code, recovery code, or your Master Password.'
+        );
+      }
+      const ch = await api.requestChallenge(settings.apiUrl, user.email);
+      const saltB64 = ch.authSalt || ch.salt || authSalt;
+      const saltBytes = base64ToBytes(saltB64);
+      try {
+        const auth = await deriveAuthenticationCredential(input.masterPassword, saltBytes);
+        const clientResponse = computeChallengeResponse(auth.authProofHashHex, ch.challenge);
+        return { challenge: ch.challenge, clientResponse };
+      } finally {
+        scrubBytes(saltBytes);
+      }
+    };
+
     const scrubActiveMek = () => {
       const { activeMek, pending2FA } = get();
       if (activeMek) scrubBytes(activeMek);
@@ -264,7 +309,14 @@ export function createMobileStore(
       if (!envelope) {
         vaultData = createEmptyVaultData();
       } else {
-        const decrypted = decryptVault<unknown>(envelope, mek);
+        let decrypted: unknown;
+        try {
+          decrypted = decryptVault<unknown>(envelope, mek);
+        } catch {
+          throw new Error(
+            'Decryption failed: wrong Master Password or tampered encrypted vault payload'
+          );
+        }
         vaultData = normalizeDecryptedVault(decrypted);
       }
       return {
@@ -597,6 +649,10 @@ export function createMobileStore(
         set({ clipboardBanner: msg });
       },
 
+      clearSessionNotice: () => {
+        set({ syncError: null });
+      },
+
       register: async ({ name, email, masterPassword, onProgress }) => {
         if (registrationInFlight) {
           logRegistrationStage('store.register.duplicate_rejected');
@@ -729,47 +785,55 @@ export function createMobileStore(
       },
 
       login: async ({ email, masterPassword }) => {
+        if (loginInFlight) {
+          throw new Error('Sign-in is already in progress. Please wait.');
+        }
         const apiUrl = validateApiBaseUrl(get().settings.apiUrl);
         const normalizedEmail = email.trim().toLowerCase();
         if (!masterPassword) {
           throw new Error('Master password is required');
         }
+        loginInFlight = true;
+        set({ syncError: null });
         logAuthStage('login.start', {
           origin: getOriginForDisplay(apiUrl),
           hasEmail: Boolean(normalizedEmail),
         });
-        const ch = await api.requestChallenge(apiUrl, normalizedEmail);
-        const saltB64 = ch.authSalt || ch.salt || '';
-        if (!saltB64) {
-          throw new Error('Missing authentication salt from server challenge');
-        }
-        const saltBytes = base64ToBytes(saltB64);
-        logAuthStage('login.challenge_received', {
-          saltCharLength: saltB64.length,
-          saltByteLength: saltBytes.byteLength,
-          challengeLength: ch.challenge.length,
-          twoFactorRequired: Boolean(ch.twoFactorRequired),
-        });
-
-        const kdfEngine = getActivePbkdf2Engine();
-        const kdfStart = Date.now();
-        logAuthStage('login.kdf_started', {
-          iterations: CRYPTO_CONSTANTS.DEFAULT_PBKDF2_ITERATIONS,
-          kdfEngine,
-        });
-        const [{ authProofHashHex }, mek] = await Promise.all([
-          deriveAuthenticationCredential(masterPassword, saltBytes),
-          deriveEncryptionKeyBytes(masterPassword, saltBytes),
-        ]);
-        logAuthStage('login.kdf_completed', {
-          durationMs: Date.now() - kdfStart,
-          kdfEngine,
-          authProofHexLength: authProofHashHex.length,
-          mekByteLength: mek.byteLength,
-        });
-
+        let saltBytes: Uint8Array | null = null;
+        let mek: Uint8Array | null = null;
         let transferredMek = false;
         try {
+          const ch = await api.requestChallenge(apiUrl, normalizedEmail);
+          const saltB64 = ch.authSalt || ch.salt || '';
+          if (!saltB64) {
+            throw new Error('Missing authentication salt from server challenge');
+          }
+          saltBytes = base64ToBytes(saltB64);
+          logAuthStage('login.challenge_received', {
+            saltCharLength: saltB64.length,
+            saltByteLength: saltBytes.byteLength,
+            challengeLength: ch.challenge.length,
+            twoFactorRequired: Boolean(ch.twoFactorRequired),
+          });
+
+          const kdfEngine = getActivePbkdf2Engine();
+          const kdfStart = Date.now();
+          logAuthStage('login.kdf_started', {
+            iterations: CRYPTO_CONSTANTS.DEFAULT_PBKDF2_ITERATIONS,
+            kdfEngine,
+          });
+          const [{ authProofHashHex }, derivedMek] = await Promise.all([
+            deriveAuthenticationCredential(masterPassword, saltBytes),
+            deriveEncryptionKeyBytes(masterPassword, saltBytes),
+          ]);
+          mek = derivedMek;
+          logAuthStage('login.kdf_completed', {
+            durationMs: Date.now() - kdfStart,
+            kdfEngine,
+            authProofHexLength: authProofHashHex.length,
+            mekByteLength: mek.byteLength,
+          });
+
           const clientResponse = computeChallengeResponse(authProofHashHex, ch.challenge);
           logAuthStage('login.verify_send', {
             clientResponseHexLength: clientResponse.length,
@@ -880,6 +944,7 @@ export function createMobileStore(
           throw err;
         } finally {
           scrubBytes(saltBytes);
+          loginInFlight = false;
         }
       },
 
@@ -949,6 +1014,9 @@ export function createMobileStore(
       },
 
       unlockWithMasterPassword: async (masterPassword) => {
+        if (unlockInFlight) {
+          throw new Error('Unlock is already in progress. Please wait.');
+        }
         const { token, authSalt, settings, user } = get();
         if (!token || !authSalt || !user) {
           throw new Error('No active session. Please sign in.');
@@ -957,6 +1025,7 @@ export function createMobileStore(
           throw new Error('Master password is required');
         }
 
+        unlockInFlight = true;
         const saltBytes = base64ToBytes(authSalt);
         const kdfEngine = getActivePbkdf2Engine();
         const kdfStart = Date.now();
@@ -1012,17 +1081,23 @@ export function createMobileStore(
           throw err;
         } finally {
           scrubBytes(saltBytes);
+          unlockInFlight = false;
         }
       },
 
       unlockWithBiometrics: async () => {
+        if (unlockInFlight) {
+          throw new Error('Unlock is already in progress. Please wait.');
+        }
         const { token, user, settings } = get();
         if (!token || !user) {
           throw new Error('Sign in with your Master Password before biometric unlock.');
         }
 
-        const mek = await storage.unlockWithBiometrics(user.id);
+        unlockInFlight = true;
+        let mek: Uint8Array | null = null;
         try {
+          mek = await storage.unlockWithBiometrics(user.id);
           const resolved = await resolveVaultOnUnlock(settings.apiUrl, token, user.id, mek);
           set({
             status: 'unlocked',
@@ -1037,6 +1112,7 @@ export function createMobileStore(
             hasUnsyncedChanges: resolved.hasUnsyncedChanges,
             lastActivityAt: Date.now(),
           });
+          mek = null;
           if (resolved.hasUnsyncedChanges && resolved.syncState !== 'conflict') {
             Promise.resolve()
               .then(() => get().syncVault())
@@ -1048,6 +1124,8 @@ export function createMobileStore(
             await handleSessionExpired();
           }
           throw err;
+        } finally {
+          unlockInFlight = false;
         }
       },
 
@@ -1387,8 +1465,109 @@ export function createMobileStore(
           );
         } catch (err) {
           scrubBytes(newMek);
+          if (err instanceof ApiError && err.status === 401) {
+            await handleSessionExpired();
+          }
+          throw err;
+        } finally {
+          scrubBytes(newSaltBytes);
+        }
+      },
+
+      setupTwoFactor: async () => {
+        const { token, settings, user } = get();
+        if (!token || !user) {
+          throw new Error('Sign in and unlock your vault before setting up 2FA.');
+        }
+        try {
+          const res = await api.setup2FA(settings.apiUrl, token);
+          logAuthStage('2fa.setup_initiated');
+          return {
+            secret: res.secret,
+            otpAuthUrl: res.otpAuthUrl || res.otpauthUrl,
+            qrCodeDataUrl: res.qrCodeDataUrl || res.qrDataUrl,
+            recoveryCodes: res.recoveryCodes || [],
+          };
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            await handleSessionExpired();
+          }
           throw err;
         }
+      },
+
+      enableTwoFactor: async (code) => {
+        const { token, authSalt, user, settings } = get();
+        if (!token || !user || !authSalt) {
+          throw new Error('Sign in before enabling 2FA.');
+        }
+        const trimmed = code.trim();
+        if (!/^\d{6}$/.test(trimmed)) {
+          throw new Error('Enter a valid 6-digit code from your authenticator app.');
+        }
+        try {
+          await api.enable2FA(settings.apiUrl, token, trimmed);
+          const updatedUser: UserProfile = { ...user, twoFactorEnabled: true };
+          await storage.saveSession(token, authSalt, updatedUser);
+          set({ user: updatedUser });
+          logAuthStage('2fa.enabled');
+          await sendPrivacySafeSecurityAlert(
+            get().settings.notificationPrefs,
+            'securityChanges',
+            'Two-Factor Authentication Enabled',
+            'Authenticator 2FA is now active on your Vaultify account.'
+          );
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            await handleSessionExpired();
+          }
+          throw err;
+        }
+      },
+
+      disableTwoFactor: async ({ code, masterPassword }) => {
+        const { token, authSalt, user, settings } = get();
+        if (!token || !user || !authSalt) {
+          throw new Error('Sign in before disabling 2FA.');
+        }
+
+        try {
+          const reauth = await buildTwoFactorReauthPayload({ code, masterPassword });
+          await api.disable2FA(settings.apiUrl, token, reauth);
+          const updatedUser: UserProfile = { ...user, twoFactorEnabled: false };
+          await storage.saveSession(token, authSalt, updatedUser);
+          set({ user: updatedUser });
+          logAuthStage('2fa.disabled');
+          await sendPrivacySafeSecurityAlert(
+            get().settings.notificationPrefs,
+            'securityChanges',
+            'Two-Factor Authentication Disabled',
+            'Authenticator 2FA has been disabled on your Vaultify account.'
+          );
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401 && !masterPassword && !code?.trim()) {
+            await handleSessionExpired();
+          }
+          throw err;
+        }
+      },
+
+      regenerateTwoFactorRecoveryCodes: async ({ code, masterPassword }) => {
+        const { token, authSalt, user, settings } = get();
+        if (!token || !user || !authSalt) {
+          throw new Error('Sign in before regenerating recovery codes.');
+        }
+
+        const reauth = await buildTwoFactorReauthPayload({ code, masterPassword });
+        const res = await api.regenerateRecoveryCodes(settings.apiUrl, token, reauth);
+        logAuthStage('2fa.recovery_regenerated', { count: res.recoveryCodes.length });
+        await sendPrivacySafeSecurityAlert(
+          get().settings.notificationPrefs,
+          'securityChanges',
+          'Recovery Codes Regenerated',
+          'Previous 2FA recovery codes were invalidated and 10 new single-use codes issued.'
+        );
+        return res.recoveryCodes;
       },
 
       fetchSessions: async () => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, Fingerprint, ShieldCheck } from 'lucide-react-native';
@@ -16,6 +16,7 @@ export default function BiometricSettingsScreen() {
   const enableBiometrics = useAppStore((s) => s.enableBiometrics);
   const disableBiometrics = useAppStore((s) => s.disableBiometrics);
 
+  const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +26,8 @@ export default function BiometricSettingsScreen() {
   }, [refreshBiometricStatus]);
 
   const handleToggle = async () => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     setMsg(null);
     setError(null);
@@ -39,6 +42,7 @@ export default function BiometricSettingsScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update biometric settings');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -48,9 +52,11 @@ export default function BiometricSettingsScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 }}>
         <Pressable
           onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
           style={{
-            width: 38,
-            height: 38,
+            width: 48,
+            height: 48,
             borderRadius: 12,
             backgroundColor: palette.surface,
             borderWidth: 1,
@@ -59,7 +65,7 @@ export default function BiometricSettingsScreen() {
             justifyContent: 'center',
           }}
         >
-          <ArrowLeft size={18} color={palette.text} />
+          <ArrowLeft size={20} color={palette.text} />
         </Pressable>
         <Text style={{ color: palette.text, fontSize: 22, fontWeight: '800' }}>
           Biometric Unlock

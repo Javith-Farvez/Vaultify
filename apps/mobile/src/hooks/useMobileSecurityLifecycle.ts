@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { useAppStore } from '../store/useAppStore';
 import {
+  isInactivityTimeoutElapsed,
   isSystemModalInteractionActive,
   shouldAutoLockOnAppStateTransition,
 } from '../lib/security/autoLockGuard';
@@ -111,16 +112,19 @@ export function useMobileSecurityLifecycle() {
         shouldAutoLockOnAppStateTransition({
           prevState: prev,
           nextState,
-          lockOnBackground: settings.lockOnBackground,
+          lockOnBackground: currentState.settings.lockOnBackground,
           status: currentState.status,
           systemModalActive: isSystemModalInteractionActive(),
         })
       ) {
         lockVault('auto_lock');
       } else if (nextState === 'active' && currentState.status === 'unlocked') {
-        const idleMs = Date.now() - currentState.lastActivityAt;
-        const limitMs = settings.autoLockMinutes * 60 * 1000;
-        if (idleMs >= limitMs) {
+        if (
+          isInactivityTimeoutElapsed(
+            currentState.lastActivityAt,
+            currentState.settings.autoLockMinutes
+          )
+        ) {
           lockVault('auto_lock');
         } else if (currentState.hasUnsyncedChanges) {
           currentState.syncVault().catch(() => {});
@@ -129,16 +133,14 @@ export function useMobileSecurityLifecycle() {
     });
 
     return () => sub.remove();
-  }, [settings.lockOnBackground, lockVault]);
+  }, [settings.lockOnBackground, settings.autoLockMinutes, lockVault]);
 
   useEffect(() => {
     if (status !== 'unlocked') return;
     const interval = setInterval(() => {
       const state = useAppStore.getState();
       if (state.status !== 'unlocked') return;
-      const idleMs = Date.now() - state.lastActivityAt;
-      const limitMs = state.settings.autoLockMinutes * 60 * 1000;
-      if (idleMs >= limitMs) {
+      if (isInactivityTimeoutElapsed(state.lastActivityAt, state.settings.autoLockMinutes)) {
         state.lockVault('auto_lock');
       }
     }, 5000);

@@ -71,6 +71,9 @@ export default function GeneratorScreen() {
           return (
             <Pressable
               key={m}
+              accessibilityRole="button"
+              accessibilityLabel={m === 'password' ? 'Random Password mode' : 'Passphrase mode'}
+              accessibilityState={{ selected: active }}
               onPress={() => {
                 setMode(m);
                 setGenerated(
@@ -81,6 +84,8 @@ export default function GeneratorScreen() {
               }}
               style={{
                 flex: 1,
+                minHeight: 48,
+                justifyContent: 'center',
                 paddingVertical: 10,
                 borderRadius: 12,
                 alignItems: 'center',
@@ -137,6 +142,8 @@ export default function GeneratorScreen() {
           <>
             <OptionStep
               label={`Length: ${length} characters`}
+              minusLabel="Decrease password length"
+              plusLabel="Increase password length"
               onMinus={() => setLength((v) => Math.max(8, v - 2))}
               onPlus={() => setLength((v) => Math.min(64, v + 2))}
             />
@@ -150,6 +157,8 @@ export default function GeneratorScreen() {
           <>
             <OptionStep
               label={`Words: ${wordCount}`}
+              minusLabel="Decrease word count"
+              plusLabel="Increase word count"
               onMinus={() => setWordCount((v) => Math.max(4, v - 1))}
               onPlus={() => setWordCount((v) => Math.min(10, v + 1))}
             />
@@ -164,43 +173,51 @@ export default function GeneratorScreen() {
 
 function OptionStep({
   label,
+  minusLabel,
+  plusLabel,
   onMinus,
   onPlus,
 }: {
   label: string;
+  minusLabel: string;
+  plusLabel: string;
   onMinus: () => void;
   onPlus: () => void;
 }) {
   const palette = useThemePalette();
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-      <Text style={{ color: palette.text, fontWeight: '700', fontSize: 14 }}>{label}</Text>
+      <Text style={{ color: palette.text, fontWeight: '700', fontSize: 14, flex: 1, marginRight: 8 }}>{label}</Text>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Pressable
           onPress={onMinus}
+          accessibilityRole="button"
+          accessibilityLabel={minusLabel}
           style={{
-            width: 34,
-            height: 34,
-            borderRadius: 10,
+            width: 48,
+            height: 48,
+            borderRadius: 12,
             backgroundColor: palette.surfaceAlt,
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
-          <Text style={{ color: palette.text, fontSize: 18, fontWeight: '800' }}>-</Text>
+          <Text style={{ color: palette.text, fontSize: 20, fontWeight: '800' }}>-</Text>
         </Pressable>
         <Pressable
           onPress={onPlus}
+          accessibilityRole="button"
+          accessibilityLabel={plusLabel}
           style={{
-            width: 34,
-            height: 34,
-            borderRadius: 10,
+            width: 48,
+            height: 48,
+            borderRadius: 12,
             backgroundColor: palette.surfaceAlt,
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
-          <Text style={{ color: palette.text, fontSize: 18, fontWeight: '800' }}>+</Text>
+          <Text style={{ color: palette.text, fontSize: 20, fontWeight: '800' }}>+</Text>
         </Pressable>
       </View>
     </View>

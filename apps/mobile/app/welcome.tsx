@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -14,6 +14,9 @@ export default function WelcomeScreen() {
   const router = useRouter();
   const apiUrl = useAppStore((s) => s.settings.apiUrl);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const sessionNotice = useAppStore((s) => s.syncError);
+  const clearSessionNotice = useAppStore((s) => s.clearSessionNotice);
+  const testingRef = useRef(false);
   const [serverUrl, setServerUrl] = useState(apiUrl);
   const [savedNotice, setSavedNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [testing, setTesting] = useState(false);
@@ -38,6 +41,8 @@ export default function WelcomeScreen() {
   };
 
   const handleTestServer = async () => {
+    if (testingRef.current || testing) return;
+    testingRef.current = true;
     setSavedNotice(null);
     setTesting(true);
     try {
@@ -52,12 +57,38 @@ export default function WelcomeScreen() {
         text: err instanceof Error ? err.message : 'Unable to reach Vaultify server',
       });
     } finally {
+      testingRef.current = false;
       setTesting(false);
     }
   };
 
   return (
     <ScreenShell>
+      {sessionNotice ? (
+        <BrandCard
+          style={{
+            marginBottom: 14,
+            borderColor: palette.warning,
+            backgroundColor: palette.warningSoft,
+          }}
+        >
+          <Text
+            accessibilityRole="alert"
+            style={{ color: palette.text, fontWeight: '800', fontSize: 13 }}
+          >
+            {sessionNotice}
+          </Text>
+          <View style={{ marginTop: 8 }}>
+            <BrandButton
+              title="Dismiss Notice"
+              variant="ghost"
+              accessibilityLabel="Dismiss session expiration notice"
+              onPress={clearSessionNotice}
+            />
+          </View>
+        </BrandCard>
+      ) : null}
+
       <Animated.View entering={FadeInDown.duration(350)} style={styles.hero}>
         <View style={[styles.badge, { backgroundColor: palette.primarySoft }]}>
           <ShieldCheck size={20} color={palette.primary} />
@@ -108,7 +139,7 @@ export default function WelcomeScreen() {
         <BrandButton title="Save API Endpoint" variant="secondary" onPress={handleSaveServer} />
         <View style={{ height: 8 }} />
         <BrandButton
-          title={testing ? 'Checking Server...' : 'Test Connection'}
+          title={testing ? 'Connecting (Render wake may take 20–35s)...' : 'Test Connection'}
           variant="ghost"
           loading={testing}
           onPress={handleTestServer}
