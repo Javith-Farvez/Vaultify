@@ -15,11 +15,11 @@
 | **Frontend (`frontend`)** | `npm run build` (`tsc && vite build`) | **COMPLETED – PASS** | Exit code `0` (2,700 modules built cleanly in `8.40s`) |
 | **Frontend (`frontend`)** | `npm test` (`vitest run`) | **COMPLETED – PASS** | **11/11 files passed, 72/72 tests passed, 0 failed, 0 skipped** (`10.62s`) |
 | **Browser Extension (`apps/browser-extension`)** | `npm run build` (`tsc --noEmit && node scripts/build.mjs`) | **COMPLETED – PASS** | Exit code `0` (MV3 popup + background + content bundles built cleanly) |
-| **Browser Extension (`apps/browser-extension`)** | `npm test` (`vitest run`) | **COMPLETED – PASS** | **3/3 files passed, 8/8 tests passed, 0 failed, 0 skipped** (`4.57s`) |
-| **Root Cryptographic Audit (`tests/crypto/cryptoAudit.test.ts`)** | `npx vitest run tests/crypto/cryptoAudit.test.ts` | **COMPLETED – PASS** | **1/1 file passed, 38/38 tests passed, 0 failed, 0 skipped** (`1.91s`) |
+| **Browser Extension (`apps/browser-extension`)** | `npm test` (`vitest run`) | **COMPLETED – PASS** | **3/3 files passed, 8/8 tests passed, 0 failed, 0 skipped** (`2.17s`) |
+| **Root Cryptographic Audit (`tests/crypto/cryptoAudit.test.ts`)** | `npx vitest run tests/crypto/cryptoAudit.test.ts` | **COMPLETED – PASS** | **1/1 file passed, 38/38 tests passed, 0 failed, 0 skipped** (`0.42s`) |
 | **Backend (`backend`)** | `npm run build` (`tsc`) | **COMPLETED – PASS** | Exit code `0` |
-| **Backend (`backend`)** | `npm test` (`vitest run`) | **PARTIAL / BLOCKED BY STOPPED LOCAL DB** | **3 files (`16` tests) passed** (unit/controller/OCC suites); **10 DB integration files (`11` failed, `53` skipped)** failed with `Can't reach database server at localhost:5432` because local PostgreSQL was intentionally left stopped to avoid `beforeAll`/`afterAll` `deleteMany()` teardown against local `.pgdata` |
-| **Production Backend (`https://vaultify-qs6r.onrender.com/api/health`)** | Read-only `GET /api/health` | **COMPLETED – PASS ON RETRY** | Cold wake timed out initial `35s` check; immediate follow-up `GET /api/health` returned **`HTTP 200`** (`{"success":true,"message":"Vaultify API is running","version":"1.0.0","database":"connected"}`) |
+| **Backend (`backend`)** | `npm test` (`vitest run` against isolated `vaultify_test_db`) | **COMPLETED – PASS** | **13/13 files passed, 80/80 tests passed, 0 failed, 0 skipped** (`19.47s`) |
+| **Production Backend (`https://vaultify-qs6r.onrender.com/api/health`)** | Read-only `GET /api/health` | **COMPLETED – PASS** | **`HTTP 200`** (`{"success":true,"message":"Vaultify API is running","version":"1.0.0","database":"connected"}`), `Strict-Transport-Security`, `X-Frame-Options: DENY` |
 
 ---
 

@@ -92,5 +92,9 @@ declare namespace chrome {
     function setDetectionInterval(intervalInSeconds: number): void;
     const onStateChanged: { addListener(cb: (newState: IdleState) => void): void };
   }
+
+  namespace permissions {
+    function request(permissions: { origins: string[] }): Promise<boolean>;
+  }
 }
 

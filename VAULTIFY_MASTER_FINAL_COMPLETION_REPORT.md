@@ -39,7 +39,8 @@ Full breakdown in [VAULTIFY_FINAL_TEST_REPORT.md](file:///C:/Project/VAULTIFY/VA
 - **Frontend (`frontend`):** `tsc && vite build` **PASS** (`0`); `vitest run` **PASS** (`11/11` files, `72/72` passed).
 - **Browser Extension (`apps/browser-extension`):** `tsc --noEmit && node scripts/build.mjs` **PASS** (`0`); `vitest run` **PASS** (`3/3` files, `8/8` passed).
 - **Root Crypto Audit (`tests/crypto/cryptoAudit.test.ts`):** `vitest run` **PASS** (`1/1` file, `38/38` passed).
-- **Backend (`backend`):** `tsc` **PASS** (`0`); `vitest run` **PARTIAL** (`3/3` mocked/unit suites / `16` tests passed; `10` DB integration files skipped/failed on `localhost:5432` because local `.pgdata` PostgreSQL was kept stopped to avoid mutating local DB data).
+- **Backend (`backend`):** `tsc` **PASS** (`0`); `vitest run` (`vaultify_test_db`) **PASS** (`13/13` files, `80/80` tests passed, `0` failed, `0` skipped).
+- **Browser Extension Fix Added:** Requested MV3 `chrome.permissions.request({ origins: [...] })` for custom HTTPS API origins in `apps/browser-extension/src/options/OptionsApp.tsx` (with `chrome.d.ts` typing updated and MV3 dist rebuilt).
 
 ---
 
