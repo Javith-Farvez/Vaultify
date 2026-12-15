@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <!--
+    Debug-only override: permits cleartext HTTP traffic so local Metro and
+    development Wi-Fi LAN backends remain reachable on physical Android devices,
+    while MobileApiClient still rejects non-local HTTP URLs in TypeScript.
+  -->
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>
+

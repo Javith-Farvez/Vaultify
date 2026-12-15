@@ -32,7 +32,11 @@ out/
 # Generated Extension & Mobile Build Outputs
 apps/browser-extension/dist/
 apps/mobile/.expo/
-apps/mobile/android/
+apps/mobile/android/build/
+apps/mobile/android/app/build/
+apps/mobile/android/.gradle/
+apps/mobile/android/.cxx/
+apps/mobile/android/local.properties
 apps/mobile/ios/
 apps/mobile/dist-android/
 apps/mobile/dist-ios/

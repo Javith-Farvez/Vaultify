@@ -3,7 +3,12 @@ node_modules/
 dist/
 dist-android/
 dist-ios/
-android/
+android/build/
+android/app/build/
+android/.gradle/
+android/.cxx/
+android/local.properties
+*.keystore
 ios/
 *.jks
 *.p8
