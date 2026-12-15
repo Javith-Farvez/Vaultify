@@ -9,6 +9,7 @@ import {
   isSupportedBackupFilename,
 } from '../src/lib/crypto/backup';
 import {
+  pickBackupDocument,
   readAndroidOrCacheUri,
   writeSafContentUri,
 } from '../src/lib/backup/backupFileService';
@@ -20,9 +21,15 @@ import {
   sha256Hex,
 } from '../src/lib/crypto/core';
 import {
+  isSystemModalBypassActive,
+  isSystemModalInteractionActive,
   runWithSystemPickerBypass,
   shouldAutoLockOnAppStateTransition,
 } from '../src/lib/security/autoLockGuard';
+import {
+  logRestoreStage,
+  setDevStageLogSink,
+} from '../src/lib/diagnostics/devLogger';
 import {
   commitStagedBackupRestore,
   formatReadableRestoreError,
@@ -661,5 +668,527 @@ describe('Mobile Encrypted Backup Export & Restore Pipeline', () => {
       },
     });
     expect(writtenViaNative).toBe(webBackup);
+  });
+
+  it('configures Android 14 SAF DocumentPicker without EXTRA_MIME_TYPES and handles subfolder URIs, cancellations, and invalid extensions', async () => {
+    const capturedOptions: Array<{
+      type: string | string[];
+      copyToCacheDirectory: boolean;
+      multiple: boolean;
+    }> = [];
+
+    const canvaContentUri =
+      'content://com.android.externalstorage.documents/document/primary%3ADownload%2FCanva%2Fvaultify-backup-20261215-070022.vaultify.json';
+
+    // Picks .vaultify.json from Downloads/Canva with single wildcard type and synchronous cache copy
+    // inside OnActivityResult, falling back cleanly to copyToCacheDirectory=false if OEM rejects cache copy.
+    const cacheCopyUri = 'file:///data/user/0/com.vaultify.mobile/cache/DocumentPicker/backup-copy.json';
+    const picked = await pickBackupDocument({
+      platformOS: 'android',
+      getDocumentAsync: async (options) => {
+        capturedOptions.push(options);
+        return {
+          canceled: false,
+          assets: [
+            {
+              uri: cacheCopyUri,
+              name: 'vaultify-backup-20261215-070022.vaultify.json',
+              size: 1105,
+              mimeType: 'application/octet-stream',
+            },
+          ],
+        };
+      },
+    });
+
+    expect(capturedOptions).toEqual([
+      {
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      },
+    ]);
+    expect(picked).toEqual({
+      uri: cacheCopyUri,
+      name: 'vaultify-backup-20261215-070022.vaultify.json',
+      size: 1105,
+      mimeType: 'application/octet-stream',
+    });
+
+    // Falls back to copyToCacheDirectory=false raw content:// URI when cache duplication throws
+    const fallbackCalls: boolean[] = [];
+    const fallbackPicked = await pickBackupDocument({
+      platformOS: 'android',
+      getDocumentAsync: async (options) => {
+        fallbackCalls.push(options.copyToCacheDirectory);
+        if (options.copyToCacheDirectory) {
+          throw new Error('Failed to copy document to cache directory');
+        }
+        return {
+          canceled: false,
+          assets: [
+            {
+              uri: canvaContentUri,
+              name: 'vaultify-backup-20261215-070022.vaultify.json',
+              size: 1105,
+              mimeType: 'application/octet-stream',
+            },
+          ],
+        };
+      },
+    });
+    expect(fallbackCalls).toEqual([true, false]);
+    expect(fallbackPicked?.uri).toBe(canvaContentUri);
+
+    // Resolves extensionless Android OEM provider display names from SAF URI or opaque content stream
+    const decodedPicked = await pickBackupDocument({
+      platformOS: 'android',
+      getDocumentAsync: async () => ({
+        canceled: false,
+        assets: [
+          {
+            uri: canvaContentUri,
+            name: 'vaultify-backup-20261215-070022',
+            mimeType: 'application/octet-stream',
+          },
+        ],
+      }),
+    });
+    expect(decodedPicked?.name).toBe('vaultify-backup-20261215-070022.vaultify.json');
+
+    // User cancellation returns null cleanly
+    const canceled = await pickBackupDocument({
+      platformOS: 'android',
+      getDocumentAsync: async () => ({ canceled: true, assets: null }),
+    });
+    expect(canceled).toBeNull();
+
+    // Picker failure maps to STORAGE_ACCESS_ERROR
+    await expect(
+      pickBackupDocument({
+        platformOS: 'android',
+        getDocumentAsync: async () => {
+          const err: any = new Error('Permission denied');
+          err.code = 'STORAGE_PERMISSION_DENIED';
+          throw err;
+        },
+      })
+    ).rejects.toMatchObject({ code: 'STORAGE_ACCESS_ERROR' });
+
+    // Non-backup file extension is rejected cleanly
+    await expect(
+      pickBackupDocument({
+        platformOS: 'android',
+        getDocumentAsync: async () => ({
+          canceled: false,
+          assets: [
+            {
+              uri: 'content://com.android.providers.downloads.documents/document/99',
+              name: 'certificate.pdf',
+              mimeType: 'application/pdf',
+            },
+          ],
+        }),
+      })
+    ).rejects.toMatchObject({ code: 'INVALID_BACKUP_FILE' });
+  });
+
+  it('restores 600k-iteration 1-login v1 backup via content:// URI, preserves existing entries on merge, and handles sync conflicts cleanly', async () => {
+    const backend = createFakeVaultBackend();
+    const secureStore = new MemorySecureStore();
+    const vaultFiles = new MemoryVaultFiles();
+    const api = new MobileApiClient(backend.mockFetch);
+    const storage = new MobileSecureStorage(secureStore, new StubBiometrics(), vaultFiles);
+    const store = createMobileStore({ api, storage });
+
+    await store.getState().register({
+      name: 'Restore QA',
+      email: 'restore.qa@example.com',
+      masterPassword: 'Restore-QA-Master-2026!',
+    });
+
+    // Save an existing record in the vault first
+    const existingItem = SAMPLE_ITEMS[1];
+    await store.getState().saveItem(existingItem);
+    expect(store.getState().items).toHaveLength(1);
+
+    // Create a synthetic 1-login backup matching v1 AES-256-GCM + 600,000 PBKDF2-HMAC-SHA256 format
+    const singleLoginBackupPass = 'Synthetic-Backup-Pass-600k!';
+    const syntheticLogin: VaultItem = {
+      ...SAMPLE_ITEMS[0],
+      id: 'aaaa1111-1111-4111-8111-111111111111',
+      title: 'Restored Login Entry',
+    };
+    const v1SingleLoginBackup = await exportMobileEncryptedBackup(
+      [syntheticLogin],
+      singleLoginBackupPass,
+      600000
+    );
+
+    const backupMeta = JSON.parse(v1SingleLoginBackup);
+    expect(backupMeta.formatVersion).toBe(1);
+    expect(backupMeta.schemaVersion).toBe(1);
+    expect(backupMeta.iterations).toBe(600000);
+    expect(backupMeta.categories).toEqual({ logins: 1, notes: 0, identities: 0, cards: 0 });
+    expect(backupMeta.envelope.algorithm).toBe('AES-256-GCM');
+    expect(backupMeta.envelope.aad).toBe(Buffer.from('vaultify-backup-v1').toString('base64'));
+
+    // Simulate cloud version conflict (409) when pushing after local restore:
+    // Local encrypted snapshot must succeed and report synced: false with syncState === 'conflict'
+    const conflictApiFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/vault') && (init?.method || 'GET').toUpperCase() === 'PUT') {
+        return new Response(JSON.stringify({ message: 'Version conflict' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return backend.mockFetch(input, init);
+    };
+
+    const conflictStore = createMobileStore({
+      api: new MobileApiClient(conflictApiFetch),
+      storage,
+    });
+    await conflictStore.getState().bootstrap();
+    await conflictStore.getState().unlockWithMasterPassword('Restore-QA-Master-2026!');
+
+    const stages: RestoreStage[] = [];
+    const staged = await prepareBackupForRestore({
+      backupPassword: singleLoginBackupPass,
+      existingItems: conflictStore.getState().items,
+      fileIo: {
+        pickBackupDocument: () =>
+          pickBackupDocument({
+            platformOS: 'android',
+            getDocumentAsync: async () => ({
+              canceled: false,
+              assets: [
+                {
+                  uri: 'content://com.android.externalstorage.documents/document/primary%3ADownload%2FCanva%2Fv1.vaultify.json',
+                  name: 'v1.vaultify.json',
+                },
+              ],
+            }),
+          }),
+        readBackupUriText: (uri) =>
+          readAndroidOrCacheUri(uri, {
+            platformOS: 'android',
+            readNativeContentUri: async () => v1SingleLoginBackup,
+            readFileSystem: async () => {
+              throw new Error('Should use native ContentResolver first');
+            },
+          }),
+      },
+      onStage: (s) => stages.push(s),
+    });
+
+    expect(staged).not.toBeNull();
+    expect(staged!.existingVaultCount).toBe(1);
+
+    const summary = await commitStagedBackupRestore({
+      staged: staged!,
+      mode: 'merge',
+      restoreBackup: conflictStore.getState().restoreBackup,
+      isLockedAfterRestore: () => conflictStore.getState().status !== 'unlocked',
+      onStage: (s) => stages.push(s),
+    });
+
+    expect(summary.restoredCount).toBe(1);
+    expect(summary.addedCount).toBe(1);
+    expect(summary.totalVaultCount).toBe(2);
+    expect(summary.synced).toBe(false);
+    expect(conflictStore.getState().syncState).toBe('conflict');
+    expect(conflictStore.getState().items.map((i) => i.title)).toEqual(
+      expect.arrayContaining([existingItem.title, 'Restored Login Entry'])
+    );
+  }, 20000);
+
+  it('protects post-picker return grace window, supports modern Expo File fallback, and logs privacy-safe restore diagnostics with exact failure stage', async () => {
+    // Post-picker return grace window keeps AppState focus jitter from locking right after OnActivityResult
+    await runWithSystemPickerBypass(async () => {
+      expect(isSystemModalInteractionActive()).toBe(true);
+      expect(isSystemModalBypassActive()).toBe(true);
+    });
+    expect(isSystemModalInteractionActive()).toBe(false);
+    expect(isSystemModalBypassActive()).toBe(true);
+    expect(isSystemModalBypassActive(Date.now() + 5000, 3000)).toBe(false);
+
+    // Modern Expo File API fallback reads content:// when native/legacy throw non-permission errors
+    const contentUri = 'content://com.coloros.filemanager/document/backup-123';
+    const modernRead = await readAndroidOrCacheUri(contentUri, {
+      platformOS: 'android',
+      readNativeContentUri: async () => {
+        throw new Error('Transient stream error');
+      },
+      readFileSystem: async () => {
+        throw new Error('Legacy FS rejected content scheme');
+      },
+      readModernFile: async (uri) => {
+        expect(uri).toBe(contentUri);
+        return '{"vaultifyBackup":true}';
+      },
+    });
+    expect(modernRead).toBe('{"vaultifyBackup":true}');
+
+    // Privacy-safe restore logger captures stages while redacting sensitive keys
+    const capturedLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+    setDevStageLogSink((msg, meta) => capturedLogs.push({ msg, meta }));
+    try {
+      logRestoreStage('diagnostic_check', {
+        charLength: 1105,
+        backupPassword: 'DO-NOT-LOG-PASSWORD',
+        passphrase: 'DO-NOT-LOG-PASSPHRASE',
+        ciphertext: 'DO-NOT-LOG-CIPHER',
+        rawJson: 'DO-NOT-LOG-JSON',
+      });
+    } finally {
+      setDevStageLogSink(null);
+    }
+    expect(capturedLogs).toHaveLength(1);
+    expect(capturedLogs[0].msg).toBe('[Vaultify:Restore] diagnostic_check');
+    expect(capturedLogs[0].meta).toEqual({
+      charLength: 1105,
+      backupPassword: '[REDACTED]',
+      passphrase: '[REDACTED]',
+      ciphertext: '[REDACTED]',
+      rawJson: '[REDACTED]',
+    });
+
+    // Failing stage name and selected file context are formatted cleanly for on-screen diagnostics
+    await expect(
+      prepareBackupForRestore({
+        backupPassword: 'Test-Passphrase-2026!',
+        existingItems: [],
+        fileIo: {
+          pickBackupDocument: async () => ({
+            uri: 'content://downloads/backup.vaultify.json',
+            name: 'backup.vaultify.json',
+            size: 1105,
+            cachedSize: 1105,
+          }),
+          readBackupUriText: async () => {
+            throw new BackupRestoreError(
+              'STORAGE_ACCESS_ERROR',
+              'Storage access failure: stream closed.'
+            );
+          },
+        },
+        onStage: () => {},
+      })
+    ).rejects.toSatisfy((err: unknown) => {
+      const msg = formatReadableRestoreError(err);
+      return (
+        msg.includes('[Reading backup]') &&
+        msg.includes('(backup.vaultify.json, 1105 bytes)') &&
+        msg.includes('Existing vault data was preserved')
+      );
+    });
+  });
+
+  it('logs selected filename, original vs cached byte sizes, SHA-256 checksums, and clarifies empty 673-byte vs 1105-byte backups', async () => {
+    const emptyBackupJson = await exportMobileEncryptedBackup([], 'BackupPass-2026!', 1000);
+    const emptyBytes = Buffer.byteLength(emptyBackupJson, 'utf8');
+    const emptySha = sha256Hex(emptyBackupJson);
+
+    const events: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+    setDevStageLogSink((msg, meta) => events.push({ msg, meta }));
+
+    try {
+      const picked = await pickBackupDocument({
+        platformOS: 'android',
+        getDocumentAsync: async () => ({
+          canceled: false,
+          assets: [
+            {
+              uri: 'file:///data/user/0/com.vaultify.mobile/cache/DocumentPicker/empty-backup.json',
+              name: 'vaultify-backup-20261215-094722.vaultify.json',
+              size: emptyBytes,
+              mimeType: 'application/json',
+            },
+          ],
+        }),
+        inspectUriFile: async () => ({
+          byteSize: emptyBytes,
+          sha256: emptySha,
+        }),
+      });
+
+      expect(picked?.cachedSize).toBe(emptyBytes);
+      expect(picked?.sha256).toBe(emptySha);
+
+      const pickerLog = events.find((e) => e.msg === '[Vaultify:Restore] picker_result');
+      expect(pickerLog?.meta).toMatchObject({
+        selectedFilename: 'vaultify-backup-20261215-094722.vaultify.json',
+        originalAssetSize: emptyBytes,
+        cachedFileSizeBytes: emptyBytes,
+        fileSha256: emptySha,
+        sizeMatchesOriginal: true,
+      });
+
+      // Selecting an empty 0-record backup rejects at [Validating backup] BEFORE PBKDF2/AES-GCM
+      // even when a different/wrong passphrase is entered, and clearly identifies filename and size.
+      const emptyStages: RestoreStage[] = [];
+      await expect(
+        prepareBackupForRestore({
+          backupPassword: 'Different-Or-Wrong-Passphrase!',
+          existingItems: [],
+          fileIo: {
+            pickBackupDocument: async () => picked,
+            readBackupUriText: () =>
+              readAndroidOrCacheUri(picked!.uri, {
+                platformOS: 'android',
+                readFileSystem: async () => emptyBackupJson,
+              }),
+          },
+          onStage: (s) => emptyStages.push(s),
+        })
+      ).rejects.toSatisfy((err: unknown) => {
+        const msg = formatReadableRestoreError(err);
+        return (
+          err instanceof BackupRestoreError &&
+          err.code === 'EMPTY_BACKUP' &&
+          msg.includes('[Validating backup]') &&
+          msg.includes(`(vaultify-backup-20261215-094722.vaultify.json, ${emptyBytes} bytes)`) &&
+          msg.includes('0 records') &&
+          !/passphrase/i.test(err.message)
+        );
+      });
+      expect(emptyStages).not.toContain('Verifying backup passphrase');
+      expect(emptyStages).not.toContain('Decrypting backup');
+
+      // Mismatched file SHA-256 vs read content SHA-256 rejects cleanly
+      await expect(
+        prepareBackupForRestore({
+          backupPassword: 'BackupPass-2026!',
+          existingItems: [],
+          fileIo: {
+            pickBackupDocument: async () => ({
+              ...picked!,
+              sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+            }),
+            readBackupUriText: () =>
+              readAndroidOrCacheUri(picked!.uri, {
+                platformOS: 'android',
+                readFileSystem: async () => emptyBackupJson,
+              }),
+          },
+          onStage: () => {},
+        })
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof BackupRestoreError && err.code === 'CORRUPTED_OR_MODIFIED'
+      );
+
+      // Immediately after rejecting empty backup, selecting a valid 1-login backup exposes
+      // filename, fileSizeBytes, and verified SHA-256 before confirmation and preserves unrelated records
+      const backend = createFakeVaultBackend();
+      const secureStore = new MemorySecureStore();
+      const vaultFiles = new MemoryVaultFiles();
+      const realStore = createMobileStore({
+        api: new MobileApiClient(backend.mockFetch),
+        storage: new MobileSecureStorage(secureStore, new StubBiometrics(), vaultFiles),
+      });
+      await realStore.getState().register({
+        name: 'SHA QA',
+        email: 'sha.qa@example.com',
+        masterPassword: 'Sha-QA-Master-Password-2026!',
+      });
+      await realStore.getState().saveItem(SAMPLE_ITEMS[1]); // unrelated note record
+
+      const validLoginBackup = await exportMobileEncryptedBackup(
+        [SAMPLE_ITEMS[0]],
+        'BackupPass-2026!',
+        5000
+      );
+      const validBytes = Buffer.byteLength(validLoginBackup, 'utf8');
+      const validSha = sha256Hex(validLoginBackup);
+
+      const stagedValid = await prepareBackupForRestore({
+        backupPassword: 'BackupPass-2026!',
+        existingItems: realStore.getState().items,
+        fileIo: {
+          pickBackupDocument: async () =>
+            pickBackupDocument({
+              platformOS: 'android',
+              getDocumentAsync: async () => ({
+                canceled: false,
+                assets: [
+                  {
+                    uri: 'file:///data/user/0/com.vaultify.mobile/cache/DocumentPicker/valid-login.json',
+                    name: 'vaultify-backup-20261215-070022.vaultify.json',
+                    size: validBytes,
+                    mimeType: 'application/json',
+                  },
+                ],
+              }),
+              inspectUriFile: async () => ({
+                byteSize: validBytes,
+                sha256: validSha,
+              }),
+            }),
+          readBackupUriText: (uri) =>
+            readAndroidOrCacheUri(uri, {
+              platformOS: 'android',
+              readFileSystem: async () => validLoginBackup,
+            }),
+        },
+        onStage: () => {},
+      });
+
+      expect(stagedValid?.filename).toBe('vaultify-backup-20261215-070022.vaultify.json');
+      expect(stagedValid?.fileSizeBytes).toBe(validBytes);
+      expect(stagedValid?.sha256).toBe(validSha);
+
+      const completion = await commitStagedBackupRestore({
+        staged: stagedValid!,
+        mode: 'merge',
+        restoreBackup: realStore.getState().restoreBackup,
+        isLockedAfterRestore: () => realStore.getState().status !== 'unlocked',
+        onStage: () => {},
+      });
+      expect(completion.filename).toBe('vaultify-backup-20261215-070022.vaultify.json');
+      expect(completion.fileSizeBytes).toBe(validBytes);
+      expect(completion.sha256).toBe(validSha);
+      expect(completion.totalVaultCount).toBe(2);
+      expect(realStore.getState().items.map((i) => i.id)).toEqual(
+        expect.arrayContaining([SAMPLE_ITEMS[0].id, SAMPLE_ITEMS[1].id])
+      );
+
+      const readLog = events.find((e) => e.msg === '[Vaultify:Restore] uri_read_ok');
+      expect(readLog?.meta).toMatchObject({
+        bytesRead: emptyBytes,
+        charCount: emptyBackupJson.length,
+        contentSha256: emptySha,
+      });
+
+      // Verify mismatch detection logs when cached size differs from original Asset size
+      await pickBackupDocument({
+        platformOS: 'android',
+        getDocumentAsync: async () => ({
+          canceled: false,
+          assets: [
+            {
+              uri: 'file:///data/user/0/com.vaultify.mobile/cache/DocumentPicker/truncated.json',
+              name: 'vaultify-backup-20261215-070022.vaultify.json',
+              size: 1105,
+              mimeType: 'application/json',
+            },
+          ],
+        }),
+        inspectUriFile: async () => ({
+          byteSize: 673,
+          sha256: emptySha,
+        }),
+      });
+
+      const mismatchLog = events.find((e) => e.msg === '[Vaultify:Restore] picker_size_mismatch_detected');
+      expect(mismatchLog?.meta).toMatchObject({
+        selectedFilename: 'vaultify-backup-20261215-070022.vaultify.json',
+        originalAssetSize: 1105,
+        cachedFileSizeBytes: 673,
+      });
+    } finally {
+      setDevStageLogSink(null);
+    }
   });
 });

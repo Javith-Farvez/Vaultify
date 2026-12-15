@@ -85,12 +85,20 @@ export function buildBackupFilename(date: Date = new Date()): string {
   return `vaultify-backup-${stamp}.vaultify.json`;
 }
 
+function safeDecodeFilename(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function isSupportedBackupFilename(
   filename?: string | null,
   mimeType?: string | null
 ): boolean {
   if (!filename) return true; // Some Android providers omit filename metadata on content:// streams
-  const clean = filename.trim().toLowerCase();
+  const clean = safeDecodeFilename(filename).trim().toLowerCase();
   if (
     clean.endsWith('.vaultify.json') ||
     clean.endsWith('.json') ||
@@ -310,6 +318,15 @@ export async function inspectAndDecryptMobileBackup(
         'Backup integrity check failed: backup file corrupted or modified.'
       );
     }
+  }
+
+  // Reject declared empty backups before running 600,000 PBKDF2 rounds or AES-GCM decryption
+  // so an empty 0-record file is never misreported as an incorrect passphrase.
+  if (typeof parsed.itemCount === 'number' && parsed.itemCount === 0) {
+    throw new BackupRestoreError(
+      'EMPTY_BACKUP',
+      'No records found in backup: this backup contains 0 records. Please select another .vaultify.json backup file.'
+    );
   }
 
   if (!backupPassword || backupPassword.length === 0) {

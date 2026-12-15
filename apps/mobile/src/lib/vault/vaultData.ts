@@ -333,6 +333,76 @@ export function itemsToVaultData(items: VaultItem[], prevMeta?: VaultData['metad
   return data;
 }
 
+export function buildVaultItemCandidate(
+  draft: {
+    type: VaultItemType;
+    title: string;
+    category: string;
+    username?: string;
+    email?: string;
+    password?: string;
+    url?: string;
+    notes?: string;
+    fullName?: string;
+    phone?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    postalCode?: string;
+    country?: string;
+    dateOfBirth?: string;
+    cardholderName?: string;
+    cardNumber?: string;
+    cardExpirationMonth?: string;
+    cardExpirationYear?: string;
+    cardCvv?: string;
+    cardType?: string;
+  },
+  existing?: VaultItem,
+  now: string = new Date().toISOString()
+): VaultItem {
+  const preserveOrTrim = (val: string | undefined, fallback?: string): string | undefined => {
+    if (val !== undefined) {
+      return val.trim() || undefined;
+    }
+    return fallback?.trim() || undefined;
+  };
+
+  return {
+    id: existing?.id || generateUuid(),
+    type: draft.type,
+    title: draft.title.trim(),
+    category: draft.category,
+    username: preserveOrTrim(draft.username, existing?.username),
+    email: preserveOrTrim(draft.email, existing?.email),
+    password: draft.password || undefined,
+    url: preserveOrTrim(draft.url, existing?.url),
+    notes: draft.notes !== undefined ? draft.notes || undefined : existing?.notes,
+    fullName: preserveOrTrim(draft.fullName, existing?.fullName),
+    phone: preserveOrTrim(draft.phone, existing?.phone),
+    address: preserveOrTrim(draft.address, existing?.address),
+    city: preserveOrTrim(draft.city, existing?.city),
+    state: preserveOrTrim(draft.state, existing?.state),
+    postalCode: preserveOrTrim(draft.postalCode, existing?.postalCode),
+    country: preserveOrTrim(draft.country, existing?.country),
+    dateOfBirth: preserveOrTrim(draft.dateOfBirth, existing?.dateOfBirth),
+    cardholderName: preserveOrTrim(draft.cardholderName, existing?.cardholderName),
+    cardNumber: preserveOrTrim(draft.cardNumber, existing?.cardNumber),
+    cardExpirationMonth: preserveOrTrim(draft.cardExpirationMonth, existing?.cardExpirationMonth),
+    cardExpirationYear: preserveOrTrim(draft.cardExpirationYear, existing?.cardExpirationYear),
+    cardExpiry:
+      draft.cardExpirationMonth && draft.cardExpirationYear
+        ? `${draft.cardExpirationMonth.trim()}/${draft.cardExpirationYear.trim()}`
+        : existing?.cardExpiry,
+    cardCvv: preserveOrTrim(draft.cardCvv, existing?.cardCvv),
+    cardType: draft.cardType ?? existing?.cardType,
+    favorite: existing?.favorite || false,
+    tags: existing?.tags || [],
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+}
+
 export function validateVaultItem(item: VaultItem): VaultItem {
   if (item.type === 'login') {
     const parsed = passwordEntrySchema.parse({

@@ -27,6 +27,8 @@ export default function LoginScreen() {
   const router = useRouter();
   const login = useAppStore((s) => s.login);
   const apiUrl = useAppStore((s) => s.settings.apiUrl);
+  const sessionNotice = useAppStore((s) => s.syncError);
+  const clearSessionNotice = useAppStore((s) => s.clearSessionNotice);
   const submittingRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [showPw, setShowPw] = useState(false);
@@ -70,6 +72,28 @@ export default function LoginScreen() {
         subtitle="Zero-knowledge challenge-response authentication"
       />
 
+      {sessionNotice ? (
+        <BrandCard
+          style={{
+            marginBottom: 14,
+            borderColor: palette.warning,
+            backgroundColor: palette.warningSoft,
+          }}
+        >
+          <Text accessibilityRole="alert" style={{ color: palette.text, fontWeight: '700', fontSize: 13 }}>
+            {sessionNotice}
+          </Text>
+          <View style={{ marginTop: 6 }}>
+            <BrandButton
+              title="Dismiss"
+              variant="ghost"
+              accessibilityLabel="Dismiss session notice"
+              onPress={clearSessionNotice}
+            />
+          </View>
+        </BrandCard>
+      ) : null}
+
       <BrandCard>
         <Controller
           control={control}
@@ -100,7 +124,13 @@ export default function LoginScreen() {
               placeholder="Derived locally — never transmitted"
               error={errors.masterPassword?.message}
               rightElement={
-                <Pressable onPress={() => setShowPw((v) => !v)} hitSlop={8}>
+                <Pressable
+                  onPress={() => setShowPw((v) => !v)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPw ? 'Hide Master Password' : 'Show Master Password'}
+                  style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+                >
                   {showPw ? (
                     <EyeOff size={18} color={palette.textMuted} />
                   ) : (
@@ -119,25 +149,35 @@ export default function LoginScreen() {
         ) : null}
 
         {serverError ? (
-          <Text style={{ color: palette.danger, fontSize: 13, marginBottom: 12 }}>
+          <Text accessibilityRole="alert" style={{ color: palette.danger, fontSize: 13, marginBottom: 12 }}>
             {serverError}
           </Text>
         ) : null}
 
         <BrandButton
-          title={busy ? 'Deriving Local Keys...' : 'Unlock & Sign In'}
+          title={busy ? 'Deriving Local Keys & Connecting...' : 'Unlock & Sign In'}
           loading={busy}
           onPress={handleSubmit(onSubmit)}
         />
       </BrandCard>
 
       <View style={{ marginTop: 18, alignItems: 'center', gap: 10 }}>
-        <Pressable onPress={() => router.replace('/(auth)/register')}>
+        <Pressable
+          onPress={() => router.replace('/(auth)/register')}
+          accessibilityRole="button"
+          accessibilityLabel="Need an account? Register now"
+          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
+        >
           <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 14 }}>
             Need an account? Register now
           </Text>
         </Pressable>
-        <Pressable onPress={() => router.replace('/welcome')}>
+        <Pressable
+          onPress={() => router.replace('/welcome')}
+          accessibilityRole="button"
+          accessibilityLabel="Change Server API URL"
+          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
+        >
           <Text style={{ color: palette.textMuted, fontSize: 13 }}>Change Server API URL</Text>
         </Pressable>
       </View>

@@ -61,6 +61,8 @@ export function BrandButton({
   disabled = false,
   icon,
   style,
+  accessibilityLabel,
+  accessibilityHint,
 }: {
   title: string;
   onPress: () => void;
@@ -69,6 +71,8 @@ export function BrandButton({
   disabled?: boolean;
   icon?: React.ReactNode;
   style?: ViewStyle;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
 }) {
   const palette = useThemePalette();
   const isDisabled = disabled || loading;
@@ -100,6 +104,10 @@ export function BrandButton({
     <Pressable
       onPress={onPress}
       disabled={isDisabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || title}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
       style={({ pressed }) => [
         styles.button,
         {
@@ -148,12 +156,17 @@ export function BrandInput({
       >
         <TextInput
           placeholderTextColor={palette.textSubtle}
+          accessibilityLabel={props.accessibilityLabel || label}
           {...props}
           style={[styles.inputField, { color: palette.text }, props.style]}
         />
         {rightElement}
       </View>
-      {error ? <Text style={[styles.errorText, { color: palette.danger }]}>{error}</Text> : null}
+      {error ? (
+        <Text accessibilityRole="alert" style={[styles.errorText, { color: palette.danger }]}>
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -245,6 +258,8 @@ export function VaultItemRow({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.title}, ${item.type}, ${formatItemSubtitle(item)}`}
       style={({ pressed }) => [
         styles.itemRow,
         {
@@ -276,7 +291,8 @@ export function VaultItemRow({
 const styles = StyleSheet.create({
   button: {
     borderRadius: 12,
-    paddingVertical: 14,
+    minHeight: 48,
+    paddingVertical: 13,
     paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',

@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { useAppStore } from '../store/useAppStore';
 import {
-  isSystemModalInteractionActive,
+  isInactivityTimeoutElapsed,
+  isSystemModalBypassActive,
   shouldAutoLockOnAppStateTransition,
 } from '../lib/security/autoLockGuard';
 
@@ -107,38 +108,41 @@ export function useMobileSecurityLifecycle() {
       appStateRef.current = nextState;
 
       const currentState = useAppStore.getState();
+      const modalBypassActive = isSystemModalBypassActive();
       if (
         shouldAutoLockOnAppStateTransition({
           prevState: prev,
           nextState,
-          lockOnBackground: settings.lockOnBackground,
+          lockOnBackground: currentState.settings.lockOnBackground,
           status: currentState.status,
-          systemModalActive: isSystemModalInteractionActive(),
+          systemModalActive: modalBypassActive,
         })
       ) {
         lockVault('auto_lock');
       } else if (nextState === 'active' && currentState.status === 'unlocked') {
-        const idleMs = Date.now() - currentState.lastActivityAt;
-        const limitMs = settings.autoLockMinutes * 60 * 1000;
-        if (idleMs >= limitMs) {
+        if (
+          !modalBypassActive &&
+          isInactivityTimeoutElapsed(
+            currentState.lastActivityAt,
+            currentState.settings.autoLockMinutes
+          )
+        ) {
           lockVault('auto_lock');
-        } else if (currentState.hasUnsyncedChanges) {
+        } else if (!modalBypassActive && currentState.hasUnsyncedChanges) {
           currentState.syncVault().catch(() => {});
         }
       }
     });
 
     return () => sub.remove();
-  }, [settings.lockOnBackground, lockVault]);
+  }, [settings.lockOnBackground, settings.autoLockMinutes, lockVault]);
 
   useEffect(() => {
     if (status !== 'unlocked') return;
     const interval = setInterval(() => {
       const state = useAppStore.getState();
-      if (state.status !== 'unlocked') return;
-      const idleMs = Date.now() - state.lastActivityAt;
-      const limitMs = state.settings.autoLockMinutes * 60 * 1000;
-      if (idleMs >= limitMs) {
+      if (state.status !== 'unlocked' || isSystemModalBypassActive()) return;
+      if (isInactivityTimeoutElapsed(state.lastActivityAt, state.settings.autoLockMinutes)) {
         state.lockVault('auto_lock');
       }
     }, 5000);

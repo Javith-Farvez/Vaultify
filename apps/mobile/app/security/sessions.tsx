@@ -24,9 +24,11 @@ export default function ActiveSessionsScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 }}>
         <Pressable
           onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
           style={{
-            width: 38,
-            height: 38,
+            width: 48,
+            height: 48,
             borderRadius: 12,
             backgroundColor: palette.surface,
             borderWidth: 1,
@@ -35,7 +37,7 @@ export default function ActiveSessionsScreen() {
             justifyContent: 'center',
           }}
         >
-          <ArrowLeft size={18} color={palette.text} />
+          <ArrowLeft size={20} color={palette.text} />
         </Pressable>
         <Text style={{ color: palette.text, fontSize: 22, fontWeight: '800' }}>
           Active Sessions
@@ -75,10 +77,12 @@ export default function ActiveSessionsScreen() {
             ) : (
               <Pressable
                 onPress={() => revokeSession(sess.id)}
-                hitSlop={8}
-                style={{ padding: 6 }}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={`Revoke session from ${sess.userAgent || 'Vaultify Client'}`}
+                style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}
               >
-                <LogOut size={16} color={palette.danger} />
+                <LogOut size={18} color={palette.danger} />
               </Pressable>
             )}
           </View>

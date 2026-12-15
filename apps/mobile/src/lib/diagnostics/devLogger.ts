@@ -22,7 +22,16 @@ const FORBIDDEN_LOG_KEYS = [
   'saltb64',
   'recoverycode',
   'totpcode',
+  'otpauth',
   'verifier',
+  'passphrase',
+  'backuppassword',
+  'ciphertext',
+  'rawjson',
+  'vaultdata',
+  'cardnumber',
+  'cvv',
+  'username',
 ];
 
 function isDevLoggingEnabled(): boolean {
@@ -103,6 +112,40 @@ export function logAuthStage(
     console.info(`[Vaultify:Auth] ${stage}`, JSON.stringify(safeMeta));
   } else {
     console.info(`[Vaultify:Auth] ${stage}`);
+  }
+}
+
+/**
+ * Logs non-sensitive diagnostic stages during encrypted backup restore, forwarding
+ * to both JS console and native Logcat (`VaultifyRestore`) when running on Android.
+ * Never logs passphrases, keys, raw backup payloads, or decrypted vault items.
+ */
+export function logRestoreStage(
+  stage: string,
+  meta?: Record<string, unknown>
+): void {
+  const safeMeta = sanitizeStageMeta(meta);
+  if (customDevSink) {
+    customDevSink(`[Vaultify:Restore] ${stage}`, safeMeta);
+    return;
+  }
+
+  const serializedMeta = safeMeta ? JSON.stringify(safeMeta) : '';
+  if (serializedMeta) {
+    console.info(`[Vaultify:Restore] ${stage}`, serializedMeta);
+  } else {
+    console.info(`[Vaultify:Restore] ${stage}`);
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const rn = require('react-native');
+    const nativeCrypto = rn?.NativeModules?.VaultifyCrypto;
+    if (typeof nativeCrypto?.logRestoreDiagnostic === 'function') {
+      nativeCrypto.logRestoreDiagnostic(stage, serializedMeta);
+    }
+  } catch {
+    // Non-RN runtime (Vitest / Web)
   }
 }
 

@@ -29,7 +29,22 @@ export const OptionsApp: React.FC = () => {
         settings,
       });
       setSettings(updated.settings);
-      setStatusMsg('Settings saved cleanly.');
+
+      // Request Chrome MV3 optional_host_permissions for custom HTTPS backends cleanly under user gesture
+      const origin = new URL(updated.settings.apiUrl).origin;
+      let permissionNote = '';
+      if (
+        origin.startsWith('https://') &&
+        typeof chrome !== 'undefined' &&
+        chrome.permissions?.request
+      ) {
+        const granted = await chrome.permissions.request({ origins: [`${origin}/*`] });
+        if (!granted) {
+          permissionNote =
+            ' Host access permission was declined — grant site permission if network requests are blocked.';
+        }
+      }
+      setStatusMsg(`Settings saved cleanly.${permissionNote}`);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to save settings');
     }

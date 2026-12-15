@@ -6,7 +6,11 @@ import { ScreenShell } from '../../src/components/ScreenShell';
 import { BrandButton, BrandCard, BrandInput, StrengthBar, useThemePalette } from '../../src/components/ui';
 import { useAppStore } from '../../src/store/useAppStore';
 import { VaultItem, VaultItemType } from '../../src/types/vault';
-import { VAULT_CATEGORIES, CARD_BRANDS, generateUuid } from '../../src/lib/vault/vaultData';
+import {
+  VAULT_CATEGORIES,
+  CARD_BRANDS,
+  buildVaultItemCandidate,
+} from '../../src/lib/vault/vaultData';
 import { generateSecurePassword } from '../../src/lib/crypto/passwordGen';
 import { evaluatePasswordStrength } from '../../src/lib/security/passwordHealth';
 
@@ -31,6 +35,11 @@ export default function VaultEditScreen() {
   const [fullName, setFullName] = useState(existing?.fullName || '');
   const [phone, setPhone] = useState(existing?.phone || '');
   const [address, setAddress] = useState(existing?.address || '');
+  const [city, setCity] = useState(existing?.city || '');
+  const [stateRegion, setStateRegion] = useState(existing?.state || '');
+  const [postalCode, setPostalCode] = useState(existing?.postalCode || '');
+  const [country, setCountry] = useState(existing?.country || '');
+  const [dateOfBirth, setDateOfBirth] = useState(existing?.dateOfBirth || '');
   const [cardholderName, setCardholderName] = useState(existing?.cardholderName || '');
   const [cardNumber, setCardNumber] = useState(existing?.cardNumber || '');
   const [cardExpirationMonth, setCardExpirationMonth] = useState(existing?.cardExpirationMonth || '01');
@@ -43,38 +52,37 @@ export default function VaultEditScreen() {
   const pwStrength = evaluatePasswordStrength(password);
 
   const handleSave = async () => {
+    if (saving) return;
     setError(null);
     setSaving(true);
     try {
-      const now = new Date().toISOString();
-      const candidate: VaultItem = {
-        id: existing?.id || generateUuid(),
-        type,
-        title: title.trim(),
-        category,
-        username: username.trim() || undefined,
-        email: email.trim() || undefined,
-        password: password || undefined,
-        url: url.trim() || undefined,
-        notes: notes || undefined,
-        fullName: fullName.trim() || undefined,
-        phone: phone.trim() || undefined,
-        address: address.trim() || undefined,
-        cardholderName: cardholderName.trim() || undefined,
-        cardNumber: cardNumber.trim() || undefined,
-        cardExpirationMonth: cardExpirationMonth.trim() || undefined,
-        cardExpirationYear: cardExpirationYear.trim() || undefined,
-        cardExpiry:
-          cardExpirationMonth && cardExpirationYear
-            ? `${cardExpirationMonth.trim()}/${cardExpirationYear.trim()}`
-            : undefined,
-        cardCvv: cardCvv.trim() || undefined,
-        cardType,
-        favorite: existing?.favorite || false,
-        tags: existing?.tags || [],
-        createdAt: existing?.createdAt || now,
-        updatedAt: now,
-      };
+      const candidate: VaultItem = buildVaultItemCandidate(
+        {
+          type,
+          title,
+          category,
+          username,
+          email,
+          password,
+          url,
+          notes,
+          fullName,
+          phone,
+          address,
+          city,
+          state: stateRegion,
+          postalCode,
+          country,
+          dateOfBirth,
+          cardholderName,
+          cardNumber,
+          cardExpirationMonth,
+          cardExpirationYear,
+          cardCvv,
+          cardType,
+        },
+        existing
+      );
       await saveItem(candidate);
       router.back();
     } catch (err: any) {
@@ -91,9 +99,11 @@ export default function VaultEditScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 }}>
         <Pressable
           onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
           style={{
-            width: 38,
-            height: 38,
+            width: 48,
+            height: 48,
             borderRadius: 12,
             backgroundColor: palette.surface,
             borderWidth: 1,
@@ -102,7 +112,7 @@ export default function VaultEditScreen() {
             justifyContent: 'center',
           }}
         >
-          <ArrowLeft size={18} color={palette.text} />
+          <ArrowLeft size={20} color={palette.text} />
         </Pressable>
         <Text style={{ color: palette.text, fontSize: 22, fontWeight: '800' }}>
           {existing ? 'Edit Encrypted Item' : 'New Encrypted Item'}
@@ -117,7 +127,12 @@ export default function VaultEditScreen() {
               <Pressable
                 key={t}
                 onPress={() => setType(t)}
+                accessibilityRole="button"
+                accessibilityLabel={`Select ${t} entry type`}
+                accessibilityState={{ selected: active }}
                 style={{
+                  minHeight: 40,
+                  justifyContent: 'center',
                   paddingHorizontal: 14,
                   paddingVertical: 8,
                   borderRadius: 99,
@@ -155,6 +170,10 @@ export default function VaultEditScreen() {
               autoCapitalize="none"
               rightElement={
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Generate strong random password"
+                  hitSlop={10}
+                  style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
                   onPress={() =>
                     setPassword(
                       generateSecurePassword({
@@ -185,9 +204,31 @@ export default function VaultEditScreen() {
         {type === 'identity' ? (
           <>
             <BrandInput label="Full Name" value={fullName} onChangeText={setFullName} />
-            <BrandInput label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" />
+            <BrandInput label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
             <BrandInput label="Phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
             <BrandInput label="Street Address" value={address} onChangeText={setAddress} />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <BrandInput label="City" value={city} onChangeText={setCity} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <BrandInput label="State / Region" value={stateRegion} onChangeText={setStateRegion} />
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <BrandInput label="Postal Code" value={postalCode} onChangeText={setPostalCode} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <BrandInput label="Country" value={country} onChangeText={setCountry} />
+              </View>
+            </View>
+            <BrandInput
+              label="Date of Birth"
+              value={dateOfBirth}
+              onChangeText={setDateOfBirth}
+              placeholder="YYYY-MM-DD"
+            />
           </>
         ) : null}
 

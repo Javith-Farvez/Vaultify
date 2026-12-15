@@ -58,7 +58,7 @@ Traditional cloud password platforms that decrypt or re-encrypt secrets on appli
 - **Cryptographic Password & Passphrase Generator:** Unbiased CSPRNG generator (`crypto.getRandomValues` / `expo-crypto`) supporting configurable passwords, 512-word web/extension passphrases, 256-word mobile passphrases, strength/crack-time estimation, and best-effort 30s clipboard auto-clear.
 - **Encrypted Backup & Import:** Versioned AES-256-GCM `.vaultify.json` encrypted backup export/restore with SHA-256 envelope integrity checks plus RFC 4180 CSV import in web.
 - **Security Center & Raw Data Viewer:** Local 0–100 password health audit, privacy-preserving k-Anonymity HIBP 5-character SHA-1 prefix checks, active session management, security audit events, and raw backend ciphertext inspection.
-- **Two-Factor Authentication & Auto-Lock:** RFC 6238 TOTP (`otplib`) with QR enrollment, 10 SHA-256 hashed single-use recovery codes, configurable inactivity auto-lock (`1–30` min), and zero-knowledge Master Password rotation (`POST /api/auth/change-password`).
+- **Two-Factor Authentication & Auto-Lock:** RFC 6238 TOTP (`otplib`) with QR enrollment across Web and Mobile (`/settings/two-factor`), 10 SHA-256 hashed single-use recovery codes, configurable inactivity auto-lock (`1–30` min), Android TalkBack accessibility & `44–48px` touch targets, and zero-knowledge Master Password rotation (`POST /api/auth/change-password`).
 
 ---
 
@@ -248,7 +248,17 @@ cd android
 ./gradlew assembleDebug --init-script ../scripts/gradle-repo1-init.gradle --no-daemon --max-workers=2 "-Dorg.gradle.internal.http.socketTimeout=120000" "-Dorg.gradle.internal.http.connectionTimeout=120000"
 ```
 
-*Note:* The compiled debug APK (`apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`) is excluded from Git tracking and must not be committed to source control. On Windows hosts without macOS/Xcode, native iOS compilation (`xcodebuild`) is unsupported.
+```powershell
+# Build signed production release APK & AAB (requires VAULTIFY_UPLOAD_* env vars; never uses debug.keystore)
+$env:NODE_ENV = "production"
+./gradlew :app:assembleRelease :app:bundleRelease --init-script ../scripts/gradle-repo1-init.gradle --no-daemon
+```
+
+### Encrypted Backup & Restore (Android Migration Safe Workflow)
+1. **Export:** Unlock Vaultify → **Settings → Encrypted Backup & Restore** → enter a strong Backup Passphrase (minimum 8 characters) → tap **Save Directly to Device Folder** (`Downloads`). Verify the green confirmation reports a non-zero record count.
+2. **Restore:** Register/sign in and **unlock** the vault on the destination install → **Settings → Encrypted Backup & Restore** → enter the exact Backup Passphrase → tap **Select Backup File & Restore** → confirm Merge or Overwrite if records already exist.
+
+*Note:* Compiled `.apk` / `.aab` artifacts and `*.vaultify.json` backups are excluded from Git tracking and must not be committed to source control. On Windows hosts without macOS/Xcode, native iOS compilation (`xcodebuild`) is unsupported.
 
 ---
 
@@ -315,7 +325,7 @@ STRIDE trust boundaries, database compromise resistance, phishing/iframe autofil
 - **Authentication Protocol:** Uses custom domain-separated challenge-response rather than OPAQUE/SRP-6a (`aPAKE`).
 - **JavaScript & Clipboard Boundaries:** Web/Extension JS runtimes cannot guarantee physical memory zeroization until garbage collection, and OS clipboard histories may retain copied secrets after best-effort 30s clearing.
 - **Unverified Hardware / Store / Extension Checks:**
-  - Android pre-production APK/AAB builds (`targetSdk 36`, `40/40` 64-bit 16 KB ELF pass), API 36 16 KB emulator startup/SecureStore/FLAG_SECURE checks, and OPPO A3x 5G (`CPH2681`, Android 14) upgrade install/launch passed; full post-auth UI flows await a live HTTPS backend and production upload keystore.
+  - Android signed release APK/AAB (`targetSdk 36`, 16 KB ELF + ZIP alignment pass, upload-keystore signed) and OPPO A3x 5G (`CPH2681`, Android 14) installation succeeded; final backup restore (`vaultify-backup-20261215-070022.vaultify.json`), cloud sync, 2FA enrollment, biometrics, and TalkBack manual hardware verification remain pending completion on device.
   - iOS native Xcode build/simulator runtime requires macOS/Xcode ([docs/PHASE_14_REPORT.md](docs/PHASE_14_REPORT.md)).
   - Chrome Web Store pre-publish privacy/host manifest finalization remains pending ([docs/PHASE_13_REPORT.md](docs/PHASE_13_REPORT.md)).
 
@@ -323,7 +333,7 @@ STRIDE trust boundaries, database compromise resistance, phishing/iframe autofil
 
 ## 19. Deployment Information
 
-Vaultify includes blueprints and configuration templates for **Vercel** (Web Frontend), **Render** (Backend API + PostgreSQL), **Neon/Supabase** (PostgreSQL), and Docker Compose. Complete deployment instructions are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [frontend/vercel.json](frontend/vercel.json), and [render.yaml](render.yaml). No public production deployment URL is hosted in this repository.
+Vaultify includes blueprints and configuration templates for **Vercel** (Web Frontend), **Render** (Backend API + PostgreSQL), **Neon/Supabase** (PostgreSQL), and Docker Compose. Complete deployment instructions are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [frontend/vercel.json](frontend/vercel.json), and [render.yaml](render.yaml). Production backend API (`https://vaultify-qs6r.onrender.com/api`) runs on Render with managed PostgreSQL (free-tier instances can exhibit `20–35s` cold-start wake latency; mobile client timeouts default to `35000ms` to accommodate cold starts).
 
 ---
 

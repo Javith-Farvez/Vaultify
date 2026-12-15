@@ -54,15 +54,19 @@ export default function DashboardScreen() {
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <Pressable
               onPress={() => syncVault()}
+              accessibilityRole="button"
+              accessibilityLabel="Sync encrypted vault with backend"
               style={[styles.iconPill, { backgroundColor: palette.surface, borderColor: palette.cardBorder }]}
             >
-              <RefreshCw size={18} color={palette.primary} />
+              <RefreshCw size={20} color={palette.primary} />
             </Pressable>
             <Pressable
               onPress={() => lockVault('manual')}
+              accessibilityRole="button"
+              accessibilityLabel="Lock vault now"
               style={[styles.iconPill, { backgroundColor: palette.surface, borderColor: palette.cardBorder }]}
             >
-              <Lock size={18} color={palette.warning} />
+              <Lock size={20} color={palette.warning} />
             </Pressable>
           </View>
         }
@@ -175,7 +179,13 @@ export default function DashboardScreen() {
               </Text>
             </View>
           </View>
-          <Pressable onPress={() => router.push('/(tabs)/security')}>
+          <Pressable
+            onPress={() => router.push('/(tabs)/security')}
+            accessibilityRole="button"
+            accessibilityLabel="Review security health"
+            hitSlop={10}
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }}
+          >
             <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 13 }}>Review</Text>
           </Pressable>
         </View>
@@ -185,7 +195,10 @@ export default function DashboardScreen() {
         <Text style={{ color: palette.text, fontWeight: '800', fontSize: 16 }}>Recent Records</Text>
         <Pressable
           onPress={() => router.push('/vault/edit?type=login')}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+          accessibilityRole="button"
+          accessibilityLabel="Add new vault entry"
+          hitSlop={10}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingHorizontal: 6 }}
         >
           <Plus size={16} color={palette.primary} />
           <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 13 }}>Add Entry</Text>
@@ -226,6 +239,8 @@ function Tile({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}: ${count} items`}
       style={[
         styles.tile,
         { backgroundColor: palette.surface, borderColor: palette.cardBorder },
@@ -244,8 +259,8 @@ function Tile({
 
 const styles = StyleSheet.create({
   iconPill: {
-    width: 38,
-    height: 38,
+    width: 48,
+    height: 48,
     borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ShieldAlert } from 'lucide-react-native';
@@ -19,16 +19,19 @@ export default function TwoFactorScreen() {
   const verify2FA = useAppStore((s) => s.verify2FA);
   const logout = useAppStore((s) => s.logout);
 
+  const verifyRef = useRef(false);
   const [useRecovery, setUseRecovery] = useState(false);
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleVerify = async () => {
+    if (verifyRef.current || loading) return;
     if (!code.trim()) {
       setError(useRecovery ? 'Enter a recovery code' : 'Enter your 6-digit TOTP code');
       return;
     }
+    verifyRef.current = true;
     setError(null);
     setLoading(true);
     try {
@@ -37,6 +40,7 @@ export default function TwoFactorScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : '2FA verification failed');
     } finally {
+      verifyRef.current = false;
       setLoading(false);
     }
   };
@@ -68,12 +72,21 @@ export default function TwoFactorScreen() {
           placeholder={useRecovery ? 'ABCD-1234-...' : '123456'}
         />
 
-        {error ? <Text style={{ color: palette.danger, marginBottom: 12 }}>{error}</Text> : null}
+        {error ? (
+          <Text accessibilityRole="alert" style={{ color: palette.danger, marginBottom: 12 }}>
+            {error}
+          </Text>
+        ) : null}
 
         <BrandButton title="Verify & Unlock Vault" loading={loading} onPress={handleVerify} />
 
         <View style={{ marginTop: 14, alignItems: 'center' }}>
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              useRecovery ? 'Use 6-digit authenticator code instead' : 'Use a recovery code instead'
+            }
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
             onPress={() => {
               setUseRecovery((v) => !v);
               setCode('');
