@@ -3,7 +3,7 @@ import { AppState, AppStateStatus } from 'react-native';
 import { useAppStore } from '../store/useAppStore';
 import {
   isInactivityTimeoutElapsed,
-  isSystemModalInteractionActive,
+  isSystemModalBypassActive,
   shouldAutoLockOnAppStateTransition,
 } from '../lib/security/autoLockGuard';
 
@@ -108,25 +108,27 @@ export function useMobileSecurityLifecycle() {
       appStateRef.current = nextState;
 
       const currentState = useAppStore.getState();
+      const modalBypassActive = isSystemModalBypassActive();
       if (
         shouldAutoLockOnAppStateTransition({
           prevState: prev,
           nextState,
           lockOnBackground: currentState.settings.lockOnBackground,
           status: currentState.status,
-          systemModalActive: isSystemModalInteractionActive(),
+          systemModalActive: modalBypassActive,
         })
       ) {
         lockVault('auto_lock');
       } else if (nextState === 'active' && currentState.status === 'unlocked') {
         if (
+          !modalBypassActive &&
           isInactivityTimeoutElapsed(
             currentState.lastActivityAt,
             currentState.settings.autoLockMinutes
           )
         ) {
           lockVault('auto_lock');
-        } else if (currentState.hasUnsyncedChanges) {
+        } else if (!modalBypassActive && currentState.hasUnsyncedChanges) {
           currentState.syncVault().catch(() => {});
         }
       }
@@ -139,7 +141,7 @@ export function useMobileSecurityLifecycle() {
     if (status !== 'unlocked') return;
     const interval = setInterval(() => {
       const state = useAppStore.getState();
-      if (state.status !== 'unlocked') return;
+      if (state.status !== 'unlocked' || isSystemModalBypassActive()) return;
       if (isInactivityTimeoutElapsed(state.lastActivityAt, state.settings.autoLockMinutes)) {
         state.lockVault('auto_lock');
       }

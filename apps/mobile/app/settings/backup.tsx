@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   AlertTriangle,
@@ -32,6 +32,7 @@ import {
   RestoreStage,
   StagedBackupPreview,
 } from '../../src/lib/backup/restoreController';
+import { logRestoreStage } from '../../src/lib/diagnostics/devLogger';
 
 export default function BackupRestoreScreen() {
   const palette = useThemePalette();
@@ -39,6 +40,7 @@ export default function BackupRestoreScreen() {
   const items = useAppStore((s) => s.items);
   const restoreBackup = useAppStore((s) => s.restoreBackup);
   const status = useAppStore((s) => s.status);
+  const touchActivity = useAppStore((s) => s.touchActivity);
 
   const actionInFlightRef = useRef(false);
   const [exportPassword, setExportPassword] = useState('');
@@ -97,6 +99,17 @@ export default function BackupRestoreScreen() {
 
   const handleSelectAndInspectRestore = async () => {
     if (actionInFlightRef.current || busy) return;
+    Keyboard.dismiss();
+    logRestoreStage('ui_select_restore_pressed', {
+      status,
+      existingItemsCount: items.length,
+      hasPassphraseInput: importPassword.length > 0,
+    });
+    if (status !== 'unlocked') {
+      setErrorMsg('Vault must be unlocked before restoring a backup. Unlock your vault and try again.');
+      return;
+    }
+    touchActivity();
     actionInFlightRef.current = true;
     setErrorMsg(null);
     setExportStatusMsg(null);
@@ -112,18 +125,22 @@ export default function BackupRestoreScreen() {
         fileIo: mobileBackupFileIo,
         onStage: (stage) => setRestoreStage(stage),
       });
+      touchActivity();
 
       if (!preview) {
         return;
       }
 
-      // If existing vault has records, require explicit confirmation before writing.
-      if (preview.existingVaultCount > 0) {
-        setStagedPreview(preview);
-        return;
-      }
-
-      await commitRestore(preview, 'merge');
+      // Always display selected filename, verified byte size, and SHA-256 before committing restore.
+      logRestoreStage('ui_awaiting_restore_confirmation', {
+        selectedFilename: preview.filename,
+        fileSizeBytes: preview.fileSizeBytes,
+        sha256: preview.sha256,
+        backupItems: preview.inspection.itemCount,
+        existingVaultCount: preview.existingVaultCount,
+        overlappingCount: preview.overlappingCount,
+      });
+      setStagedPreview(preview);
     } catch (err) {
       setErrorMsg(formatReadableRestoreError(err));
     } finally {
@@ -135,6 +152,12 @@ export default function BackupRestoreScreen() {
 
   const handleConfirmedRestore = async (mode: 'merge' | 'replace') => {
     if (!stagedPreview || actionInFlightRef.current || busy) return;
+    Keyboard.dismiss();
+    touchActivity();
+    logRestoreStage('ui_confirm_restore_pressed', {
+      mode,
+      backupItems: stagedPreview.inspection.itemCount,
+    });
     actionInFlightRef.current = true;
     setErrorMsg(null);
     setBusy(true);
@@ -217,7 +240,8 @@ export default function BackupRestoreScreen() {
             </Text>
           </View>
           <Text style={{ color: palette.text, fontSize: 12, lineHeight: 18 }}>
-            File: {restoreSummary.filename}
+            File: {restoreSummary.filename} ({restoreSummary.fileSizeBytes.toLocaleString()} bytes)
+            {'\n'}SHA-256: {restoreSummary.sha256}
             {'\n'}Backup Created: {new Date(restoreSummary.exportedAt).toLocaleString()}
             {'\n'}Restored Records: {restoreSummary.restoredCount} ({restoreSummary.addedCount} added,{' '}
             {restoreSummary.updatedCount} updated; total vault: {restoreSummary.totalVaultCount})
@@ -267,11 +291,15 @@ export default function BackupRestoreScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <ShieldCheck size={18} color={palette.warning} />
             <Text style={{ color: palette.text, fontWeight: '800', fontSize: 15 }}>
-              Confirm Restore Into Existing Vault
+              {stagedPreview.existingVaultCount > 0
+                ? 'Confirm Restore Into Existing Vault'
+                : 'Confirm Encrypted Backup Restore'}
             </Text>
           </View>
           <Text style={{ color: palette.text, fontSize: 12, lineHeight: 18, marginBottom: 12 }}>
             Backup File: {stagedPreview.filename}
+            {'\n'}File Size: {stagedPreview.fileSizeBytes.toLocaleString()} bytes
+            {'\n'}SHA-256: {stagedPreview.sha256}
             {'\n'}Created: {new Date(stagedPreview.inspection.exportedAt).toLocaleString()}
             {'\n'}Backup Records: {stagedPreview.inspection.itemCount} (Logins:{' '}
             {stagedPreview.inspection.categories.logins}, Notes:{' '}
@@ -282,18 +310,36 @@ export default function BackupRestoreScreen() {
             {stagedPreview.overlappingCount} matching IDs)
           </Text>
           <BrandButton
-            title="Confirm Non-Destructive Merge"
+            title={
+              stagedPreview.existingVaultCount > 0
+                ? 'Confirm Non-Destructive Merge'
+                : `Confirm Restore (${stagedPreview.inspection.itemCount} Records)`
+            }
             loading={busy}
             disabled={busy}
             onPress={() => handleConfirmedRestore('merge')}
           />
+          {stagedPreview.existingVaultCount > 0 ? (
+            <>
+              <View style={{ height: 8 }} />
+              <BrandButton
+                title="Overwrite Existing Vault With Backup"
+                variant="danger"
+                loading={busy}
+                disabled={busy}
+                onPress={() => handleConfirmedRestore('replace')}
+              />
+            </>
+          ) : null}
           <View style={{ height: 8 }} />
           <BrandButton
-            title="Overwrite Existing Vault With Backup"
-            variant="danger"
-            loading={busy}
+            title="Select Another Backup File"
+            variant="secondary"
             disabled={busy}
-            onPress={() => handleConfirmedRestore('replace')}
+            onPress={() => {
+              setStagedPreview(null);
+              handleSelectAndInspectRestore();
+            }}
           />
           <View style={{ height: 8 }} />
           <BrandButton

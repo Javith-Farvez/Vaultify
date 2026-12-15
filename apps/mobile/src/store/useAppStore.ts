@@ -35,7 +35,7 @@ import {
 } from '../lib/storage/secureVaultStorage';
 import { ApiError, MobileApiClient, mobileApi } from '../services/api';
 import { getOriginForDisplay, validateApiBaseUrl } from '../lib/network/apiUrl';
-import { logAuthStage, logRegistrationStage } from '../lib/diagnostics/devLogger';
+import { logAuthStage, logRegistrationStage, logRestoreStage } from '../lib/diagnostics/devLogger';
 import { sendPrivacySafeSecurityAlert } from '../services/notifications';
 import {
   BreachScanSummary,
@@ -1279,6 +1279,15 @@ export function createMobileStore(
       restoreBackup: async ({ items: imported, mode = 'merge' }) => {
         return enqueueSyncOperation(async () => {
           const state = get();
+          logRestoreStage('store_restore_start', {
+            status: state.status,
+            hasMek: Boolean(state.activeMek),
+            hasUser: Boolean(state.user),
+            hasToken: Boolean(state.token),
+            existingCount: state.items.length,
+            importedCount: imported.length,
+            mode,
+          });
           if (state.status !== 'unlocked' || !state.activeMek || !state.user || !state.token) {
             throw new Error('Vault must be unlocked before restoring a backup.');
           }
@@ -1322,12 +1331,20 @@ export function createMobileStore(
               throw new Error('Failed to reload restored vault from persistent storage');
             }
             const reloadedItems = vaultDataToItems(reloaded.vaultData);
+            logRestoreStage('store_local_snapshot_committed', {
+              added,
+              updated,
+              reloadedCount: reloadedItems.length,
+            });
             set({
               vaultData: reloaded.vaultData,
               items: reloadedItems,
               lastActivityAt: Date.now(),
             });
           } catch (err) {
+            logRestoreStage('store_local_snapshot_rollback', {
+              message: err instanceof Error ? err.message : String(err),
+            });
             if (prevVaultData) {
               await persistLocalSnapshot(
                 state.user.id,
@@ -1352,7 +1369,29 @@ export function createMobileStore(
             );
           }
 
-          await pushVaultData(stagedData, { strictLocalWrite: true });
+          try {
+            await pushVaultData(stagedData, { strictLocalWrite: true });
+            logRestoreStage('store_cloud_sync_finished', {
+              syncState: get().syncState,
+              syncFailureKind: get().syncFailureKind,
+              totalCount: get().items.length,
+            });
+          } catch (syncErr) {
+            logRestoreStage('store_cloud_sync_exception', {
+              syncState: get().syncState,
+              message: syncErr instanceof Error ? syncErr.message : String(syncErr),
+            });
+            // Encrypted local snapshot is already committed and verified; keep conflict state instead of failing local restore
+            if (get().syncState === 'conflict') {
+              return {
+                added,
+                updated,
+                total: get().items.length,
+                synced: false,
+              };
+            }
+            throw syncErr;
+          }
 
           return {
             added,
