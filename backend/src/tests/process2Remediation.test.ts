@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import request from 'supertest';
 import prisma from '../config/database.js';
+import { createApp } from '../app.js';
+import { env } from '../config/environment.js';
 import { SessionService } from '../services/session.service.js';
 import { AuthService } from '../services/auth.service.js';
 import { TotpService } from '../services/totp.service.js';
@@ -119,6 +122,24 @@ describe('Phase 2F Process 2 – Auth Cleanup, Cookie Security & 2FA API Contrac
     expect(opts.path).toBe('/');
     if (opts.sameSite === 'none') {
       expect(opts.secure).toBe(true);
+    }
+  });
+
+  it('rejects unlisted CORS origins with HTTP 403 Forbidden instead of 500 Internal Server Error in production', async () => {
+    const prevNodeEnv = env.NODE_ENV;
+    (env as { NODE_ENV: string }).NODE_ENV = 'production';
+    try {
+      const app = createApp();
+      const res = await request(app)
+        .options('/api/auth/login')
+        .set('Origin', 'https://unlisted.example.invalid')
+        .set('Access-Control-Request-Method', 'POST')
+        .set('X-Forwarded-Proto', 'https');
+
+      expect(res.status).toBe(403);
+      expect(res.body?.error?.code).toBe('FORBIDDEN');
+    } finally {
+      (env as { NODE_ENV: string }).NODE_ENV = prevNodeEnv;
     }
   });
 });
