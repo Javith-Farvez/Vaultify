@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { env } from './config/environment.js';
 import { apiRateLimiter } from './middleware/rateLimit.middleware.js';
 import { centralErrorMiddleware } from './middleware/error.middleware.js';
+import { ForbiddenError } from './utils/errors.js';
 import apiRouter from './routes/index.js';
 
 export const createApp = (): Express => {
@@ -84,7 +85,7 @@ export const createApp = (): Express => {
         ) {
           callback(null, true);
         } else {
-          callback(new Error('Blocked by CORS policy'));
+          callback(new ForbiddenError('Blocked by CORS policy'));
         }
       },
       credentials: true,
